@@ -3,6 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "description": "Monitor self-hosted Beszel servers, containers, and alerts in Metrix.Bar.",
+  "homepage": "https://github.com/miantiao-me/beszel.bar",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {

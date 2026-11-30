@@ -60,17 +60,6 @@ generic://agili-inbox.com/h/<inbox-id>/<secret>
 - **收件箱权限（可选，Plus）**：仅读取与管理你明确绑定到此看板的收件箱。
 - **严格只读**：不会修改 Beszel 中的任何主机、容器或告警规则。
 
-## 开发
-
-```sh
-pnpm install
-pnpm check
-pnpm test
-pnpm build
-```
-
-构建产物输出至 `dist/beszel.bar`。
-
 ## 许可证
 
 [Apache-2.0](LICENSE)。

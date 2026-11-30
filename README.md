@@ -60,17 +60,6 @@ generic://agili-inbox.com/h/<inbox-id>/<secret>
 - **Inbox (Optional, Plus)**: Only accesses inboxes you explicitly bind to this dashboard.
 - **Read-only**: Never modifies Beszel servers, containers, or alert rules.
 
-## Development
-
-```sh
-pnpm install
-pnpm check
-pnpm test
-pnpm build
-```
-
-The build writes the importable bundle to `dist/beszel.bar`.
-
 ## License
 
 [Apache-2.0](LICENSE).
