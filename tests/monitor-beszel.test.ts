@@ -1,9 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
 import dashboard from "../src/index.ts";
-import { capture, click, find, host, nodes, settled, text } from "./helpers.ts";
+import { capture, click, find, host, nodes, requestURL, settled, text } from "./helpers.ts";
 
 host();
+
+function chooseSegment(picker: ReturnType<typeof find>, label: string) {
+  const segment = nodes(picker).find(
+    (node) => node.props?.name === "segment" && node.props?.label === label,
+  );
+  assert.ok(segment, `Missing segment: ${label}`);
+  (picker.props!.onChange as (index: number) => void)(segment.props!.index as number);
+}
+
+function menuItems(button: ReturnType<typeof find>) {
+  return button.props!.popoverMenuButton as {
+    label: string;
+    checked?: boolean;
+    onClick: () => void;
+  }[];
+}
 
 test("preserves missing CPU measurements, single-point dots, and full container list with memory", async () => {
   Object.assign($metrix, { secret: () => "fixture" });
@@ -149,7 +165,7 @@ test("switches between CPU, memory, modern stats.b network, disk I/O and periods
   const cpuChart = nodes(detail).find((node) => node.type === "Chart")!;
   assert.equal(cpuChart.props!.dots, false);
 
-  (picker.props!.onChange as (value: string) => void)("MEM");
+  chooseSegment(picker, "内存");
   detail = dashboard.render(env).panel;
   const memChart = nodes(detail).find((node) => node.type === "Chart")!;
   const memSeries = memChart.props!.series as { name: string; points: { y: number }[] }[];
@@ -159,7 +175,7 @@ test("switches between CPU, memory, modern stats.b network, disk I/O and periods
     [40, 44],
   );
 
-  (picker.props!.onChange as (value: string) => void)("NET");
+  chooseSegment(picker, "网络");
   detail = dashboard.render(env).panel;
   const netChart = nodes(detail).find((node) => node.type === "Chart")!;
   const netSeries = netChart.props!.series as { name: string; points: { y: number }[] }[];
@@ -170,7 +186,7 @@ test("switches between CPU, memory, modern stats.b network, disk I/O and periods
     [1.5, 2],
   );
 
-  (picker.props!.onChange as (value: string) => void)("DISK");
+  chooseSegment(picker, "磁盘");
   detail = dashboard.render(env).panel;
   assert.ok(
     nodes(detail).find((node) => node.type === "Chart"),
@@ -178,7 +194,7 @@ test("switches between CPU, memory, modern stats.b network, disk I/O and periods
   );
 
   const periodPicker = nodes(detail).find((node) => node.props?.key === "period-picker")!;
-  (periodPicker.props!.onChange as (value: string) => void)("24h");
+  chooseSegment(periodPicker, "24h");
   await settled();
   await settled();
   assert.ok(
@@ -186,7 +202,7 @@ test("switches between CPU, memory, modern stats.b network, disk I/O and periods
     "24h 应查询 20m 聚合样本",
   );
 
-  (picker.props!.onChange as (value: string) => void)("CPU");
+  chooseSegment(picker, "CPU");
 });
 
 test("shows an unavailable reading when the selected metric has no samples", async () => {
@@ -226,12 +242,12 @@ test("shows an unavailable reading when the selected metric has no samples", asy
   await settled();
   let detail = dashboard.render(env).panel;
   let picker = nodes(detail).find((node) => node.props?.key === "metric-picker")!;
-  (picker.props!.onChange as (value: string) => void)("CPU");
+  chooseSegment(picker, "CPU");
   detail = dashboard.render(env).panel;
   assert.equal(nodes(detail).filter((node) => node.type === "Chart").length, 0);
   assert.match(text(detail), /暂无数据/);
   picker = nodes(detail).find((node) => node.props?.key === "metric-picker")!;
-  (picker.props!.onChange as (value: string) => void)("MEM");
+  chooseSegment(picker, "内存");
   const chart = nodes(dashboard.render(env).panel).find((node) => node.type === "Chart");
   assert.ok(chart);
   await capture("beszel-missing-cpu", detail);
@@ -305,6 +321,11 @@ test("alerts, wide split view, notch, single-server widget, and credential reset
   await dashboard.scheduled({ inputs: { ...env.inputs, notify: true, threshold: 90 } });
   assert.deepEqual(sent, ["web 内存 95%"], "越过阈值只通知一次");
 
+  const overview = dashboard.render(env);
+  assert.match(text(overview.widget?.small), /2 \/ 2/);
+  assert.match(text(overview.widget?.medium), /主机\nCPU\n内存\n磁盘/);
+  assert.match(text(overview.widget?.large), /运行\nweb\n20%\n95%\n10%/);
+  assert.ok(!nodes(overview.widget?.large).some((n) => n.props?.onClick));
   // Wide window renders list and detail side-by-side.
   const wideView = dashboard.render({
     inputs: { ...env.inputs, widgetMode: "system", widgetSystem: "web" },
@@ -401,20 +422,35 @@ test("supports reactive updates, search, cards/table toggle, simplified tray, an
   assert.equal(panel?.props?.preferredHeight, 540, "窄窗应保持固定高度避免抖动");
   assert.doesNotMatch(text(panel), /台全部在线/, "顶栏不应显示与 KPI 卡片重复的在线状态副标题");
 
-  // Cards mode uses native MenuButton instead of Segmented tabs for sorting
+  assert.match(text(panel), /全部 07/);
+  assert.match(text(panel), /主机/);
+  assert.equal(
+    nodes(panel).some((n) => n.props?.key === "sort-menu"),
+    false,
+  );
+  click(nodes(panel).find((n) => n.props?.key === "toggle-layout")!);
+  panel = dashboard.render(env).panel;
   assert.equal(
     nodes(panel).find((n) => n.props?.key === "sort-picker"),
     undefined,
     "不应使用 Segmented Tab 做排序",
   );
   const sortMenu = nodes(panel).find((n) => n.props?.key === "sort-menu")!;
-  assert.equal(sortMenu.type, "MenuButton");
-  const sortMenuItems = (sortMenu.props?.menu ?? []) as { label: string; onClick: () => void }[];
+  const sortMenuItems = menuItems(sortMenu);
   const cpuItem = sortMenuItems.find((item) => item.label === "CPU")!;
   cpuItem.onClick();
   await settled();
   panel = dashboard.render(env).panel;
-  assert.equal(nodes(panel).find((n) => n.props?.key === "sort-menu")?.props?.label, "CPU ↓");
+  const sortedMenu = nodes(panel).find((n) => n.props?.key === "sort-menu")!;
+  assert.equal(text(sortedMenu), "CPU ↓");
+  const checked = menuItems(sortedMenu).filter((item) => item.checked);
+  assert.equal(checked.length, 1);
+  assert.equal(checked[0]!.label, "CPU ↓");
+  checked[0]!.onClick();
+  assert.equal(
+    text(nodes(dashboard.render(env).panel).find((n) => n.props?.key === "sort-menu")),
+    "CPU ↑",
+  );
 
   const beforeSearchInvalidations = invalidations;
   const searchField = nodes(panel).find((n) => n.props?.key === "system-search")!;
@@ -428,12 +464,19 @@ test("supports reactive updates, search, cards/table toggle, simplified tray, an
   assert.equal(panel?.props?.preferredHeight, 540, "筛选为单行卡片时高度依然固定");
   assert.match(text(panel), /web-01/);
   assert.doesNotMatch(text(panel), /node-06/);
-  (
-    nodes(panel).find((n) => n.props?.key === "system-search")!.props!.onChange as (
-      v: string,
-    ) => void
-  )("");
+  click(find(panel, "清空搜索"));
   panel = dashboard.render(env).panel;
+  assert.match(text(panel), /node-06/);
+  assert.equal(
+    nodes(panel).find((n) => n.props?.key === "clear-search"),
+    undefined,
+  );
+  (searchField.props!.onChange as (value: string) => void)("none");
+  panel = dashboard.render(env).panel;
+  assert.match(text(panel), /无匹配主机/);
+  (panel!.props!.shortcuts as { Escape: () => void }).Escape();
+  panel = dashboard.render(env).panel;
+  assert.match(text(panel), /node-06/);
 
   // Toggle layout to table
   click(nodes(panel).find((n) => n.props?.key === "toggle-layout")!);
@@ -467,7 +510,12 @@ test("supports reactive updates, search, cards/table toggle, simplified tray, an
   panel = dashboard.render(env).panel;
   assert.match(text(panel), /exceeded 95% CPU/);
   assert.doesNotMatch(text(panel), /标为未读/, "展开正文不应堆叠多余操作按钮");
-  click(nodes(panel).find((n) => n.props?.key === "inbox-del-box-1:7")!);
+  const deleteButton = nodes(panel).find((n) => n.props?.key === "inbox-del-box-1:7")!;
+  click(deleteButton);
+  assert.deepEqual(removed, []);
+  const confirmation = menuItems(deleteButton)[0]!;
+  assert.equal(confirmation.label, "确认删除消息");
+  confirmation.onClick();
   await settled();
   await settled();
   assert.deepEqual(removed, [7]);
@@ -561,7 +609,7 @@ test("re-probes inbox.remove on inboxchange and retries transient inbox busy err
   let panel = dashboard.render(env).panel;
   const quickDel = nodes(panel).find((n) => n.props?.key === "inbox-del-box-late:11");
   assert.ok(quickDel, "延迟绑定收件箱后应立即展示快捷删除按钮");
-  click(quickDel);
+  menuItems(quickDel)[0]!.onClick();
   // Wait for 350ms backoff retry after transient "inbox busy" error.
   await new Promise((resolve) => setTimeout(resolve, 450));
   await settled();
@@ -686,4 +734,44 @@ test("caches server detail across reopen, parses JSON webhooks, prewarms inbox b
   alertsPanel = dashboard.render(env).panel;
   assert.match(text(alertsPanel), /CPU stayed above 90%/);
   assert.doesNotMatch(text(alertsPanel), /\{"title"/);
+});
+
+test("opens connection settings and keeps retry disabled until authentication recovers", async () => {
+  const opened: unknown[] = [];
+  Object.assign($metrix, {
+    caniuse: async (cap: string) => cap === "settings.open",
+    settings: {
+      open: async (options: unknown) => {
+        opened.push(options);
+      },
+    },
+    secret: () => "",
+    inbox: undefined,
+  });
+  const env = { inputs: { lang: "en", server: "https://retry.invalid" } };
+  await dashboard.scheduled(env);
+  click(find(dashboard.render(env).panel, "Open Settings"));
+  assert.deepEqual(opened, [{ section: "inputs" }]);
+  Object.assign($metrix, { secret: () => "fixture-secret" });
+  globalThis.fetch = async () => new Response(null, { status: 401 });
+  await dashboard.scheduled(env);
+  const failed = dashboard.render(env).panel;
+  assert.match(text(failed), /Couldn't connect/);
+  assert.doesNotMatch(text(failed), /fixture-secret/);
+  let attempts = 0;
+  globalThis.fetch = async (url) => {
+    if (requestURL(url).includes("auth-with-password")) {
+      attempts++;
+      return Response.json({ token: "fixture" });
+    }
+    return Response.json({ items: [] });
+  };
+  click(find(failed, "Retry"));
+  const pending = dashboard.render(env).panel;
+  assert.equal(find(pending, "Retry").props?.disabled, true);
+  assert.equal(pending?.props?.preferredHeight, failed?.props?.preferredHeight);
+  click(find(pending, "Retry"));
+  await settled();
+  assert.equal(attempts, 1);
+  assert.match(text(dashboard.render(env).panel), /No servers yet/);
 });

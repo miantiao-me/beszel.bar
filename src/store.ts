@@ -141,9 +141,7 @@ export function createBeszelStore(onConnectionReset: () => void) {
     () => envRef.value.openMode === "window" || envRef.value.openMode === "fullscreen",
   );
   const isWide = computed(() => (envRef.value.viewport?.width ?? 0) >= WIDE_BREAKPOINT);
-  const currentLayout = computed<"cards" | "table">(
-    () => layoutOverrideRef.value ?? (isWide.value ? "table" : "cards"),
-  );
+  const currentLayout = computed<"cards" | "table">(() => layoutOverrideRef.value ?? "table");
   const isInitialLoading = computed(() => refreshingRef.value && updatedAtRef.value === 0);
   const stale = computed(
     () => updatedAtRef.value > 0 && Date.now() - updatedAtRef.value > STALE_MS,
@@ -253,6 +251,7 @@ export function createBeszelStore(onConnectionReset: () => void) {
   const surfaceData = computed<SurfaceData>(() => ({
     lang: lang.value,
     configured: configured.value,
+    refreshing: refreshingRef.value,
     serverUrl: serverUrl.value,
     systems: systemsRef.value,
     fleetSummary: fleetSummary.value,
@@ -298,6 +297,7 @@ export function createBeszelStore(onConnectionReset: () => void) {
             alertsRef.value = [];
             fleetHistoryRef.value = [];
             updatedAtRef.value = 0;
+            refreshingRef.value = false;
             detailIdRef.value = null;
             detailRef.value = null;
             detailLoadingRef.value = false;

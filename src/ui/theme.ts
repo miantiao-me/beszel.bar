@@ -1,10 +1,30 @@
+import { ref } from "vue";
 import { clamp } from "es-toolkit";
 import { ICON_NAMES } from "./icons.ts";
 import { h, T, type Child, type IconName, type Tone, type VNode } from "./kit.ts";
 
+const appearance = (
+  globalThis as {
+    matchMedia?: (query: string) => {
+      matches: boolean;
+      addEventListener?: (type: "change", handler: () => void) => void;
+    };
+  }
+).matchMedia?.("(prefers-color-scheme: dark)");
+const dark = ref(appearance?.matches ?? false);
+appearance?.addEventListener?.("change", () => {
+  dark.value = appearance.matches;
+  $metrix.invalidate();
+});
+
+export const darkPanel = () => dark.value;
+export const terminalBar = "#6549a9";
+export const terminalInk = () => (darkPanel() ? "#bda7ff" : "#6344ac");
+export const terminalLabel = () => (darkPanel() ? "#63dcb3" : "#067658");
+
 /** Aligned with henrygd/beszel internal/site/src/index.css & systems-table-columns.tsx. */
 export const PAL = {
-  blue: "#2662d9", // --chart-1: CPU, Disk Read, primary accent
+  indigo: "#8062c6", // --chart-1: CPU, Disk Read, primary accent
   emerald: "#2eb88a", // --chart-2: Memory, Network Received
   orange: "#e88c30", // --chart-3: Disk Write
   purple: "#af57db", // --chart-4: Disk Usage
@@ -16,7 +36,7 @@ export const PAL = {
 } as const;
 
 export function cardClass(extra = ""): string {
-  return `rounded-xl bg-surface border border-border ${extra}`.trim();
+  return `bg-surface border border-border ${extra}`.trim();
 }
 
 export function metricHex(value: number, normalHex: string = PAL.green): string {
@@ -28,8 +48,8 @@ export function metricHex(value: number, normalHex: string = PAL.green): string 
 /** Normal readings stay primary text color; warning/danger tints align with Beszel (65% / 90%). */
 export function metricTextClass(value: number, active = true): string {
   if (!active) return "text-textMuted";
-  if (value >= 90) return "text-[#ef4444]";
-  if (value >= 65) return "text-[#eab308]";
+  if (value >= 90) return darkPanel() ? "text-[#ff7676]" : "text-[#bf2424]";
+  if (value >= 65) return darkPanel() ? "text-[#eab308]" : "text-[#966100]";
   return "text-text";
 }
 
@@ -37,7 +57,7 @@ export function toneColorHex(tone: Tone): string {
   if (tone === "danger") return PAL.red;
   if (tone === "warning") return PAL.yellow;
   if (tone === "success") return PAL.green;
-  if (tone === "accent") return PAL.blue;
+  if (tone === "accent") return PAL.indigo;
   return PAL.muted;
 }
 
@@ -59,14 +79,13 @@ export function slimBar(percent: number, colorHex: string, height = 4): VNode {
   const clamped = clamp(Number.isFinite(percent) ? percent : 0, 0, 100);
   return h(
     "Box",
-    { height, fillWidth: true, radius: height / 2, background: "border" },
+    { height, fillWidth: true, background: "border" },
     clamped > 0
       ? h("Box", {
           absolute: true,
           top: 0,
           left: 0,
           height,
-          radius: height / 2,
           widthPercent: Math.max(2, clamped),
           background: colorHex,
         })
@@ -76,7 +95,7 @@ export function slimBar(percent: number, colorHex: string, height = 4): VNode {
 
 export function ghostIconButton(
   name: IconName,
-  onClick: () => void,
+  action: (() => void) | { label: string; onClick: () => void; danger: boolean }[],
   options: {
     key?: string;
     tooltip: string;
@@ -85,6 +104,7 @@ export function ghostIconButton(
     spinning?: boolean;
     size?: number;
     iconSize?: number;
+    keepFocus?: boolean;
     color?: string;
   },
 ): VNode {
@@ -97,15 +117,20 @@ export function ghostIconButton(
       width: size,
       height: size,
       center: true,
+      focusRingColor: options.color ?? terminalInk(),
+      focusRingOffset: 0,
+      keepFocus: options.keepFocus ?? false,
       label: options.tooltip,
       tooltip: options.tooltip,
       disabled: options.disabled ?? false,
-      tw: `rounded-lg shrink-0 ${options.active ? "bg-surfacePressed" : ""} ${
-        options.disabled
-          ? "opacity-35"
-          : "cursor-pointer hover:bg-surfaceHover active:bg-surfacePressed"
+      tw: `shrink-0 focus-visible:bg-text/15 ${options.active ? "bg-surfacePressed" : ""} ${
+        options.disabled ? "" : "cursor-pointer hover:bg-text/10 active:bg-text/15"
       }`,
-      ...(options.disabled ? {} : { onClick }),
+      ...(options.disabled
+        ? {}
+        : typeof action === "function"
+          ? { onClick: action }
+          : { popoverMenuButton: action }),
     },
     h("Icon", {
       name: ICON_NAMES[name],
@@ -131,50 +156,8 @@ export function ghostIconButton(
 
 export function pill(text: string, hex: string, extra = ""): VNode {
   return T(text, {
-    tw: `text-[10px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 text-[${hex}] bg-[${hex}1c] ${extra}`.trim(),
+    tw: `text-[10px] font-semibold px-1.5 py-0.5 shrink-0 text-[${hex}] bg-[${hex}1c] ${extra}`.trim(),
   });
-}
-
-export function kpiTile(options: {
-  key: string;
-  label: string;
-  value: string;
-  valueHex?: string;
-  tintHex: string;
-  sparkPoints?: { x: number; y: number }[];
-  tooltip?: string;
-}): VNode {
-  return h(
-    "Column",
-    {
-      key: options.key,
-      tw: "grow basis-0 min-w-0 rounded-xl bg-surface border border-border px-2.5 py-2 gap-0.5",
-      ...(options.tooltip ? { tooltip: options.tooltip } : {}),
-    },
-    T(options.label, { tw: "text-[10px] font-medium text-textMuted truncate" }),
-    T(options.value, {
-      tw: `text-[15px] font-bold tabular-nums leading-tight truncate ${
-        options.valueHex ? `text-[${options.valueHex}]` : "text-text"
-      }`,
-    }),
-    options.sparkPoints && options.sparkPoints.length > 1
-      ? h("Chart", {
-          type: "area",
-          height: 16,
-          tw: "w-full h-[16px]",
-          curve: "monotone",
-          axes: false,
-          grid: false,
-          legend: false,
-          hover: false,
-          appear: false,
-          strokeWidth: 1.5,
-          series: [
-            { name: options.key, color: options.tintHex, fill: 0.2, points: options.sparkPoints },
-          ],
-        })
-      : null,
-  );
 }
 
 export function sectionHeading(title: string, trailing?: Child): VNode {

@@ -2,7 +2,15 @@ import type { AttentionItem } from "../../beszel/types.ts";
 import { t, type Lang } from "../../host/bridge.ts";
 import type { InboxAlert } from "../../inbox/parser.ts";
 import { ago, h, T, type Child, type VNode } from "../kit.ts";
-import { cardClass, ghostIconButton, hairline, PAL, sectionHeading, statusDot } from "../theme.ts";
+import {
+  cardClass,
+  ghostIconButton,
+  hairline,
+  PAL,
+  sectionHeading,
+  statusDot,
+  terminalInk,
+} from "../theme.ts";
 import type { PanelActions, PanelState } from "./types.ts";
 
 function attentionSection(items: AttentionItem[], actions: PanelActions, lang: Lang): Child[] {
@@ -21,11 +29,13 @@ function attentionSection(items: AttentionItem[], actions: PanelActions, lang: L
             {
               key: `attn-${item.id}`,
               label: item.title,
+              focusRingColor: terminalInk(),
+              focusRingOffset: -2,
               onClick: () => {
                 actions.onSetView("systems");
                 actions.onOpenDetail(item.systemId);
               },
-              tw: "flex-row items-center gap-2 px-3 py-2 w-full min-w-0 cursor-pointer hover:bg-surfaceHover",
+              tw: "flex-row items-center gap-2 px-3 py-2 w-full min-w-0 cursor-pointer hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15",
             },
             statusDot(hex, 6),
             T(item.title, { tw: "text-[12px] font-medium flex-1 min-w-0 truncate" }),
@@ -59,8 +69,10 @@ function inboxRow(alert: InboxAlert, state: PanelState, actions: PanelActions): 
         {
           key: `inbox-open-${alert.key}`,
           label: alert.title,
+          expanded,
+          focusRingColor: terminalInk(),
           onClick: () => actions.onToggleInboxExpand(alert),
-          tw: "flex-row items-center gap-2 flex-1 min-w-0 cursor-pointer",
+          tw: "flex-row items-center gap-2 flex-1 min-w-0 cursor-pointer hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15",
         },
         statusDot(unread ? hex : PAL.muted, 6),
         T(alert.title, {
@@ -69,13 +81,23 @@ function inboxRow(alert: InboxAlert, state: PanelState, actions: PanelActions): 
         ageText ? T(ageText, { tw: "text-[10.5px] text-textMuted tabular-nums shrink-0" }) : null,
       ),
       state.canInboxRemove
-        ? ghostIconButton("trash", () => actions.onDeleteInbox(alert), {
-            key: `inbox-del-${alert.key}`,
-            tooltip: t(lang, "删除", "Delete"),
-            disabled: itemOp === "deleting",
-            size: 22,
-            iconSize: 12,
-          })
+        ? ghostIconButton(
+            "trash",
+            [
+              {
+                label: t(lang, "确认删除消息", "Confirm deletion"),
+                danger: true,
+                onClick: () => actions.onDeleteInbox(alert),
+              },
+            ],
+            {
+              key: `inbox-del-${alert.key}`,
+              tooltip: t(lang, "删除", "Delete"),
+              disabled: itemOp === "deleting",
+              size: 22,
+              iconSize: 12,
+            },
+          )
         : null,
     ),
     expanded

@@ -1,7 +1,7 @@
 import type { SortKey } from "../../beszel/types.ts";
 import { t } from "../../host/bridge.ts";
 import { clock, h, Icon, T, type VNode } from "../kit.ts";
-import { ghostIconButton, PAL, statusDot } from "../theme.ts";
+import { ghostIconButton, terminalInk, terminalBar, hairline } from "../theme.ts";
 import type { PanelActions, PanelState } from "./types.ts";
 
 function sortMenuButton(state: PanelState, actions: PanelActions): VNode {
@@ -23,26 +23,30 @@ function sortMenuButton(state: PanelState, actions: PanelActions): VNode {
     net: `${t(lang, "网速", "Net")}${dir}`,
     name: `${t(lang, "名称", "Name")}${dir}`,
   };
-  return h("MenuButton", {
-    key: "sort-menu",
-    label: shortLabel[sortKey],
-    tooltip: t(lang, "排序方式", "Sort servers"),
-    fontSize: 11,
-    height: 24,
-    paddingX: 6,
-    paddingY: 0,
-    background: "#00000000",
-    border: [0, "border"],
-    menu: choices.map((choice) => ({
-      label:
-        choice.value === sortKey && choice.value !== "severity"
-          ? `${choice.label}${dir}`
-          : choice.label,
-      radio: true,
-      checked: sortKey === choice.value,
-      onClick: () => actions.onSetSort(choice.value),
-    })),
-  });
+  const label = t(lang, "排序方式", "Sort servers");
+  return h(
+    "ButtonBase",
+    {
+      key: "sort-menu",
+      label: `${label} · ${shortLabel[sortKey]}`,
+      tooltip: label,
+      focusRingColor: terminalInk(),
+      width: 78,
+      height: 26,
+      tw: "gap-1 border border-border bg-background cursor-pointer hover:bg-surfaceHover active:bg-surfacePressed focus-visible:bg-surfacePressed",
+      popoverMenuButton: choices.map((choice) => ({
+        label:
+          choice.value === sortKey && choice.value !== "severity"
+            ? `${choice.label}${dir}`
+            : choice.label,
+        radio: true,
+        checked: sortKey === choice.value,
+        onClick: () => actions.onSetSort(choice.value),
+      })),
+    },
+    Icon("sort", 14, terminalInk()),
+    T(shortLabel[sortKey], { tw: "font-mono text-[11px] font-semibold", textColor: terminalInk() }),
+  );
 }
 
 export function topHeader(
@@ -61,63 +65,78 @@ export function topHeader(
         ? t(lang, "连接中", "Syncing")
         : "";
 
-  return h(
-    "Row",
-    { tw: "items-center gap-2 w-full shrink-0 px-3.5 pt-3 pb-2" },
-    Icon("server", 16, "text"),
-    T("Beszel", { tw: "text-[14px] font-semibold shrink-0" }),
-    badgeText
-      ? h(
-          "Row",
-          {
-            tw: `items-center gap-1 px-2 py-0.5 rounded-full shrink-0 ${
-              hasBgError ? "bg-[#ef44441f]" : state.stale ? "bg-[#eab3081f]" : "bg-surfaceHover"
-            }`,
-          },
-          statusDot(hasBgError ? PAL.red : state.stale ? PAL.yellow : PAL.muted, 5),
-          T(badgeText, {
-            tw: `text-[10px] font-medium tabular-nums ${
-              hasBgError ? "text-[#ef4444]" : state.stale ? "text-[#eab308]" : "text-textMuted"
-            }`,
-          }),
-        )
-      : null,
-    h("Spacer"),
-    showSortMenu ? sortMenuButton(state, actions) : null,
-    alertsBadge?.show
-      ? ghostIconButton("bell", () => actions.onSetView("alerts"), {
-          key: "header-alerts",
-          tooltip:
-            alertsBadge.count > 0
-              ? t(lang, `告警 (${alertsBadge.count})`, `Alerts (${alertsBadge.count})`)
-              : t(lang, "告警", "Alerts"),
-          color: alertsBadge.count > 0 ? "text" : "textMuted",
-        })
-      : null,
-    state.systems.length > 0
-      ? ghostIconButton(currentLayout === "cards" ? "list" : "grid", actions.onToggleLayout, {
-          key: "toggle-layout",
-          tooltip:
-            currentLayout === "cards"
-              ? t(lang, "表格视图", "Table view")
-              : t(lang, "卡片视图", "Card view"),
-        })
-      : null,
-    state.configured
-      ? ghostIconButton("refresh", actions.onRefresh, {
-          key: "header-refresh",
-          tooltip: state.updatedAt
-            ? t(lang, `刷新 · ${clock(state.updatedAt)}`, `Refresh · ${clock(state.updatedAt)}`)
-            : t(lang, "刷新", "Refresh"),
-          disabled: state.refreshing,
-          spinning: state.refreshing,
-        })
-      : null,
+  const stamp = state.updatedAt
+    ? new Date(state.updatedAt).toLocaleTimeString("zh-CN", { hour12: false })
+    : "";
+  const openButton =
     state.configured && state.serverUrl
       ? ghostIconButton("external", () => actions.onOpenBeszel(), {
           key: "header-open",
+          color: alertsBadge ? terminalInk() : "#ffffff",
           tooltip: t(lang, "打开 Beszel", "Open Beszel"),
         })
-      : null,
+      : null;
+  const title = h(
+    "Row",
+    { tw: "items-center w-full shrink-0 px-3 h-[28px] gap-2", background: terminalBar },
+    T(t(lang, "BESZEL  /  主机监控", "BESZEL  /  SYSTEMS"), {
+      tw: "font-mono font-bold text-[12px] text-[#ffffff] flex-1 truncate",
+    }),
+    T(badgeText || stamp, { tw: "font-mono text-[12px] font-semibold text-[#ffffff] shrink-0" }),
+    !alertsBadge ? openButton : null,
+  );
+  if (!alertsBadge) return title;
+  const count = (n: number) => String(n).padStart(2, "0");
+  return h(
+    "Column",
+    { tw: "w-full shrink-0" },
+    title,
+    h(
+      "Row",
+      { tw: "w-full items-center px-2 py-1 gap-1 bg-surface" },
+      T(t(lang, `全部 ${count(state.systems.length)}`, `ALL ${count(state.systems.length)}`), {
+        tw: "font-mono text-[11px] font-bold px-2 py-1 bg-surfacePressed shrink-0",
+      }),
+      alertsBadge.show
+        ? h(
+            "ButtonBase",
+            {
+              key: "header-alerts",
+              focusRingColor: terminalInk(),
+              label: t(lang, "告警", "Alerts"),
+              tw: "px-2 py-1 cursor-pointer hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15 shrink-0",
+              onClick: () => actions.onSetView("alerts"),
+            },
+            T(t(lang, `告警 ${count(alertsBadge.count)}`, `ALERTS ${count(alertsBadge.count)}`), {
+              tw: `font-mono text-[11px] font-semibold ${alertsBadge.count ? "text-danger" : "text-textMuted"}`,
+            }),
+          )
+        : null,
+      h("Spacer"),
+      showSortMenu ? sortMenuButton(state, actions) : null,
+      state.systems.length > 0
+        ? ghostIconButton(currentLayout === "cards" ? "list" : "grid", actions.onToggleLayout, {
+            key: "toggle-layout",
+            color: terminalInk(),
+            tooltip:
+              currentLayout === "cards"
+                ? t(lang, "表格视图", "Table view")
+                : t(lang, "卡片视图", "Card view"),
+          })
+        : null,
+      state.configured
+        ? ghostIconButton("refresh", actions.onRefresh, {
+            key: "header-refresh",
+            color: terminalInk(),
+            tooltip: state.updatedAt
+              ? t(lang, `刷新 · ${clock(state.updatedAt)}`, `Refresh · ${clock(state.updatedAt)}`)
+              : t(lang, "刷新", "Refresh"),
+            disabled: state.refreshing,
+            spinning: state.refreshing,
+          })
+        : null,
+      openButton,
+    ),
+    hairline(),
   );
 }

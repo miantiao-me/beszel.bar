@@ -1,4 +1,8 @@
 export const ICON_NAMES = {
+  search: "ri:search-line",
+  close: "ri:close-line",
+  sort: "ri:arrow-up-down-line",
+  settings: "ri:settings-3-line",
   server: "tabler:server",
   refresh: "ri:refresh-line",
   external: "ri:external-link-line",

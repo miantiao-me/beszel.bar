@@ -2,11 +2,13 @@ import { formatRate, statusTone, statusWord, uptime } from "../../beszel/format.
 import { systemBandwidthBytes, systemLoad } from "../../beszel/metrics.ts";
 import type { SortKey, SystemRecord } from "../../beszel/types.ts";
 import { t, type Lang } from "../../host/bridge.ts";
-import { h, T, type VNode } from "../kit.ts";
+import { clock, h, Icon, T, type VNode } from "../kit.ts";
 import {
   cardClass,
+  ghostIconButton,
   hairline,
-  kpiTile,
+  terminalInk,
+  terminalLabel,
   metricHex,
   metricTextClass,
   PAL,
@@ -19,54 +21,105 @@ import type { PanelActions, PanelState } from "./types.ts";
 
 function fleetKpiStrip(state: PanelState): VNode {
   const { lang, fleetSummary: summary } = state;
-  const cpuSpark = state.fleetHistory.map((p) => ({ x: p.ts, y: p.avgCpu }));
-  const bwSpark = state.fleetHistory.map((p) => ({ x: p.ts, y: p.bandwidthBytes }));
-  const onlineTint = summary.down > 0 ? PAL.red : summary.pending > 0 ? PAL.yellow : PAL.green;
-
+  const tile = (label: string, value: string, ink = `text-[${terminalInk()}]`) =>
+    h(
+      "Column",
+      { tw: "grow basis-0 min-w-0 gap-1 px-3 py-2.5" },
+      T(label, { tw: "font-mono text-[11px] text-textMuted truncate" }),
+      T(value, { tw: `font-mono text-[18px] font-bold truncate ${ink}`, tooltip: value }),
+    );
+  const rule = () => h("Box", { width: 1, fillHeight: true, background: "border" });
   return h(
     "Row",
-    { tw: "w-full gap-2 px-3.5 pb-2 shrink-0 items-stretch" },
-    kpiTile({
-      key: "kpi-online",
-      label: t(lang, "在线", "Online"),
-      value: `${summary.up}/${summary.total}`,
-      valueHex:
-        summary.down > 0
-          ? PAL.red
-          : summary.total > 0 && summary.up === summary.total
-            ? PAL.green
-            : undefined,
-      tintHex: onlineTint,
-    }),
-    kpiTile({
-      key: "kpi-bw",
-      label: t(lang, "实时带宽", "Bandwidth"),
-      value: formatRate(summary.totalBandwidthBytes, true),
-      tintHex: PAL.emerald,
-      sparkPoints: bwSpark,
-    }),
-    kpiTile({
-      key: "kpi-cpu",
-      label: t(lang, "平均 CPU", "Avg CPU"),
-      value: summary.up > 0 ? `${Math.round(summary.avgCpu)}%` : "—",
-      valueHex: summary.avgCpu >= 65 ? metricHex(summary.avgCpu) : undefined,
-      tintHex: metricHex(summary.avgCpu, PAL.blue),
-      sparkPoints: cpuSpark,
-    }),
+    { tw: "w-full shrink-0 items-stretch border-b border-border" },
+    tile(
+      t(lang, "在线", "ONLINE"),
+      state.isInitialLoading && !summary.total ? "—" : `${summary.up} / ${summary.total}`,
+      summary.down ? metricTextClass(90) : summary.pending ? metricTextClass(65) : undefined,
+    ),
+    rule(),
+    tile(
+      t(lang, "平均 CPU", "AVG CPU"),
+      summary.up ? `${summary.avgCpu.toFixed(1)}%` : "—",
+      summary.avgCpu >= 65 ? metricTextClass(summary.avgCpu) : undefined,
+    ),
+    rule(),
+    tile(t(lang, "带宽", "BANDWIDTH"), summary.up ? formatRate(summary.totalBandwidthBytes) : "—"),
+  );
+}
+
+function historyStrip({ lang, fleetHistory }: PanelState): VNode | null {
+  if (fleetHistory.length < 2) return null;
+  const graph = (name: string, field: "avgCpu" | "bandwidthBytes", color: string) =>
+    h(
+      "Column",
+      { tw: "flex-1 min-w-0 gap-1" },
+      T(name, { tw: "font-mono text-[10px] font-semibold", textColor: color }),
+      h("Chart", {
+        type: "area",
+        height: 36,
+        tw: "w-full h-[36px]",
+        axes: false,
+        grid: false,
+        legend: false,
+        hover: false,
+        appear: false,
+        strokeWidth: 1.5,
+        series: [
+          {
+            name,
+            color,
+            fill: 0.15,
+            points: fleetHistory.map((sample) => ({ x: sample.ts, y: sample[field] })),
+          },
+        ],
+      }),
+    );
+  const start = clock(fleetHistory[0]!.ts);
+  return h(
+    "Row",
+    { tw: "shrink-0 w-full px-3 py-2 gap-4 border-t border-border" },
+    graph(
+      t(lang, `平均 CPU  /  ${start} 起`, `AVG CPU  /  SINCE ${start}`),
+      "avgCpu",
+      terminalInk(),
+    ),
+    graph(
+      t(lang, `带宽  /  ${start} 起`, `BANDWIDTH  /  SINCE ${start}`),
+      "bandwidthBytes",
+      terminalLabel(),
+    ),
   );
 }
 
 function searchBar(state: PanelState, actions: PanelActions): VNode | null {
   if (state.systems.length <= 6 && !state.searchQuery) return null;
+  const label = t(state.lang, "搜索主机", "Search servers");
   return h(
     "Row",
-    { tw: "w-full px-3.5 pb-2 shrink-0" },
-    h("SearchField", {
+    {
+      tw: "w-full px-3 gap-2 h-[34px] items-center border-b border-border shrink-0 hover:bg-surface focus-within:bg-surface",
+      focusWithin: { borderColor: terminalInk() },
+    },
+    Icon("search", 14, terminalInk()),
+    h("TextInputBase", {
       key: "system-search",
+      label,
       value: state.searchQuery,
-      placeholder: t(state.lang, "搜索主机…", "Search servers…"),
-      onChange: (value: string) => actions.onSetSearch(value),
+      placeholder: `${label}…`,
+      placeholderColor: "textMuted",
+      tw: "flex-1 min-w-0 text-[12px] font-mono text-text h-[26px]",
+      focusRingColor: terminalInk(),
+      onChange: actions.onSetSearch,
     }),
+    state.searchQuery
+      ? ghostIconButton("close", () => actions.onSetSearch(""), {
+          key: "clear-search",
+          keepFocus: true,
+          color: terminalInk(),
+          tooltip: t(state.lang, "清空搜索", "Clear search"),
+        })
+      : h("Box", { width: 26, height: 26 }),
   );
 }
 
@@ -80,7 +133,7 @@ function cardMetricCell(label: string, value: number): VNode {
       T(label, { tw: "text-[9.5px] font-medium text-textMuted shrink-0" }),
       h("Spacer"),
       T(`${Math.round(value)}%`, {
-        tw: `text-[11px] font-semibold tabular-nums ${metricTextClass(value)}`,
+        tw: `text-[11px] font-semibold font-mono ${metricTextClass(value)}`,
       }),
     ),
     slimBar(value, metricHex(value, PAL.green), 3.5),
@@ -104,18 +157,20 @@ function systemCard(
     "ButtonBase",
     {
       key: `system-${system.id}`,
+      focusRingColor: terminalInk(),
+      focusRingOffset: -2,
       label: system.name,
       tooltip: t(lang, "查看详情", "View details"),
       onClick: () => actions.onOpenDetail(system.id),
-      tw: `${cardClass("p-2.5 gap-2 min-w-0 flex-col items-start cursor-pointer hover:bg-surfaceHover")} ${
-        selected ? "border-[#2662d9] bg-surfaceHover" : ""
+      tw: `${cardClass("p-2.5 gap-2 min-w-0 flex-col items-start cursor-pointer hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15")} ${
+        selected ? "border-[#8062c6] bg-surfaceHover" : ""
       }`,
     },
     h(
       "Row",
       { tw: "items-center gap-1.5 w-full min-w-0" },
       statusDot(toneColorHex(tone), 7),
-      T(system.name, { tw: "text-[12.5px] font-semibold truncate flex-1 min-w-0" }),
+      T(system.name, { tw: "text-[12px] font-mono font-semibold truncate flex-1 min-w-0" }),
       hasFailedSv ? pill(`${info!.sv![1]}!`, PAL.red) : null,
     ),
     ...(live && info
@@ -131,18 +186,18 @@ function systemCard(
             "Row",
             { tw: "items-center gap-1.5 w-full" },
             T(bw !== null ? formatRate(bw, true) : uptime(info.u, lang), {
-              tw: "text-[10px] text-textMuted tabular-nums truncate",
+              tw: "text-[10px] text-textMuted font-mono truncate",
             }),
             info.dt !== undefined && Number.isFinite(info.dt)
               ? T(`${Math.round(info.dt)}°C`, {
-                  tw: `text-[10px] tabular-nums shrink-0 ${
+                  tw: `text-[10px] font-mono shrink-0 ${
                     info.dt >= 85 ? "text-[#ef4444]" : "text-textMuted"
                   }`,
                 })
               : null,
             h("Spacer"),
-            T(load ? `L ${load[0].toFixed(2)}` : uptime(info.u, lang), {
-              tw: "text-[10px] text-textMuted tabular-nums shrink-0",
+            T(load ? `L ${load[0].toFixed(2)}` : bw !== null ? uptime(info.u, lang) : "", {
+              tw: "text-[10px] text-textMuted font-mono shrink-0",
             }),
           ),
         ]
@@ -172,79 +227,77 @@ function tableHeaderCell(
   return h(
     "ButtonBase",
     {
-      label,
+      label: `${label}${arrow}`,
+      focusRingColor: terminalInk(),
+      focusRingOffset: -2,
       onClick: () => actions.onSetSort(sortKey),
-      tw: `${widthClass} cursor-pointer rounded px-1 py-0.5 hover:bg-surfaceHover ${
+      tw: `${widthClass} cursor-pointer h-[28px] items-center hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15 ${
         alignEnd ? "justify-end" : "justify-start"
       }`,
     },
     T(`${label}${arrow}`, {
-      tw: `text-[10.5px] tabular-nums ${
-        active ? "font-semibold text-text" : "font-medium text-textMuted"
-      }`,
+      tw: `text-[11px] font-mono ${active ? "font-bold" : "font-medium"}`,
+      textColor: terminalLabel(),
     }),
   );
 }
 
-function systemTable(
-  list: SystemRecord[],
-  state: PanelState,
-  actions: PanelActions,
-  selectedId: string | null,
-): VNode {
+function tableHeader(state: PanelState, actions: PanelActions): VNode {
   const { lang } = state;
   return h(
+    "Row",
+    { tw: "items-center gap-2 px-3 w-full shrink-0 bg-surface border-b border-border" },
+    tableHeaderCell(t(lang, "主机", "HOST"), "name", state, actions, "flex-1 min-w-0", false),
+    tableHeaderCell("CPU", "cpu", state, actions, "w-[54px] shrink-0"),
+    tableHeaderCell(t(lang, "内存", "MEM"), "mem", state, actions, "w-[54px] shrink-0"),
+    tableHeaderCell(t(lang, "磁盘", "DSK"), "disk", state, actions, "w-[54px] shrink-0"),
+    tableHeaderCell(t(lang, "网速", "NET"), "net", state, actions, "w-[76px] shrink-0"),
+  );
+}
+
+function systemTable(state: PanelState, actions: PanelActions): VNode {
+  const { lang, sortedSystems: list, selectedSystem } = state;
+  return h(
     "Column",
-    { tw: `${cardClass("overflow-hidden")} w-full` },
-    h(
-      "Row",
-      { tw: "items-center gap-1.5 px-2.5 py-1.5 w-full" },
-      tableHeaderCell(t(lang, "主机", "Server"), "name", state, actions, "flex-1 min-w-0", false),
-      tableHeaderCell("CPU", "cpu", state, actions, "w-[44px] shrink-0"),
-      tableHeaderCell(t(lang, "内存", "MEM"), "mem", state, actions, "w-[44px] shrink-0"),
-      tableHeaderCell(t(lang, "磁盘", "DSK"), "disk", state, actions, "w-[44px] shrink-0"),
-      tableHeaderCell(t(lang, "网速", "Net"), "net", state, actions, "w-[62px] shrink-0"),
-    ),
-    hairline(),
-    ...list.flatMap((system, idx) => {
+    { tw: "w-full" },
+    ...list.flatMap((system) => {
       const info = system.info;
       const live = system.status === "up" && Boolean(info);
       const tone = statusTone(system.status);
       const bw = live ? systemBandwidthBytes(info) : null;
+      const critical =
+        system.status === "down" || (live && info && Math.max(info.cpu, info.mp, info.dp) >= 90);
       return [
-        idx > 0 ? hairline() : null,
         h(
           "ButtonBase",
           {
             key: `system-${system.id}`,
+            focusRingColor: terminalInk(),
+            focusRingOffset: -2,
             label: system.name,
-            tooltip: t(lang, "查看详情", "View details"),
+            tooltip: `${system.name} · ${statusWord(system.status, lang)}`,
             onClick: () => actions.onOpenDetail(system.id),
-            tw: `flex-row items-center gap-1.5 px-2.5 py-2 w-full min-w-0 cursor-pointer hover:bg-surfaceHover ${
-              selectedId === system.id ? "bg-surfaceHover" : ""
-            }`,
+            tw: `flex-row items-center gap-2 px-3 h-[32px] w-full min-w-0 cursor-pointer hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15 ${selectedSystem?.id === system.id ? "bg-[#8062c628]" : critical ? "bg-[#ef444413]" : ""}`,
           },
           statusDot(toneColorHex(tone), 6),
-          T(system.name, { tw: "flex-1 min-w-0 text-[12px] font-medium truncate" }),
-          live && info
-            ? [
-                T(`${Math.round(info.cpu)}%`, {
-                  tw: `w-[44px] text-right text-[11.5px] font-medium tabular-nums shrink-0 ${metricTextClass(info.cpu)}`,
-                }),
-                T(`${Math.round(info.mp)}%`, {
-                  tw: `w-[44px] text-right text-[11.5px] font-medium tabular-nums shrink-0 ${metricTextClass(info.mp)}`,
-                }),
-                T(`${Math.round(info.dp)}%`, {
-                  tw: `w-[44px] text-right text-[11.5px] font-medium tabular-nums shrink-0 ${metricTextClass(info.dp)}`,
-                }),
-                T(formatRate(bw, true), {
-                  tw: "w-[62px] text-right text-[11px] text-textMuted tabular-nums shrink-0",
-                }),
-              ]
-            : T(statusWord(system.status, lang), {
-                tw: `text-[11px] font-medium text-right shrink-0 text-[${toneColorHex(tone)}]`,
-              }),
+          T(system.name, {
+            tw: "flex-1 min-w-0 text-[12px] font-mono font-semibold truncate",
+            textColor: terminalInk(),
+          }),
+          ...[info?.cpu, info?.mp, info?.dp].map((value) =>
+            T(
+              live && value !== undefined && Number.isFinite(value) ? `${Math.round(value)}%` : "—",
+              {
+                tw: `w-[54px] text-right font-mono text-[12px] font-medium shrink-0 truncate ${metricTextClass(value ?? 0, live)}`,
+              },
+            ),
+          ),
+          T(live ? formatRate(bw, true) : statusWord(system.status, lang), {
+            tw: "w-[76px] text-right font-mono text-[11px] shrink-0 truncate",
+            textColor: live ? "text" : toneColorHex(tone),
+          }),
         ),
+        hairline(),
       ];
     }),
   );
@@ -265,12 +318,12 @@ export function fleetListPane(state: PanelState, actions: PanelActions): VNode {
     ? currentLayout === "cards"
       ? h(
           "Grid",
-          { columns: cardColumns, gap: 8, tw: "w-full" },
+          { columns: cardColumns, gap: 4, tw: "w-full" },
           ...sorted.map((system) =>
             systemCard(system, lang, actions, selectedSystem?.id === system.id),
           ),
         )
-      : systemTable(sorted, state, actions, selectedSystem?.id ?? null)
+      : systemTable(state, actions)
     : h(
         "Column",
         { tw: `${cardClass("p-4 items-center")} w-full` },
@@ -292,6 +345,12 @@ export function fleetListPane(state: PanelState, actions: PanelActions): VNode {
     },
     fleetKpiStrip(state),
     searchBar(state, actions),
-    h("Scroll", { tw: "flex-1 min-h-0" }, h("Column", { tw: "px-3.5 pb-3.5 gap-2" }, listContent)),
+    currentLayout === "table" ? tableHeader(state, actions) : null,
+    h(
+      "Scroll",
+      { tw: "flex-1 min-h-0" },
+      h("Column", { tw: currentLayout === "cards" ? "p-1" : "w-full" }, listContent),
+    ),
+    historyStrip(state),
   );
 }

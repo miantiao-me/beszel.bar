@@ -10,7 +10,7 @@ Keep an eye on your self-hosted [Beszel](https://beszel.dev) servers from the me
 
 ## What You Can Do
 
-- **Check cluster health at a glance**: See online count, live bandwidth, average CPU, and every server's status in a card grid or sortable table. Search filters appear automatically when you manage more than 6 servers, and wide windows expand into a split list-and-detail view.
+- **Check cluster health at a glance**: See online count, live bandwidth, average CPU, and every server's status in a card grid or sortable table. The sortable table opens by default and remembers your layout choice. Search filters appear automatically when you manage more than 6 servers, and wide windows expand into a split list-and-detail view.
 - **Inspect any server in depth**: Open a server to view 1h / 12h / 24h / 7d CPU, memory, network, and disk I/O trends, hardware details, Docker/Podman containers, systemd services, and S.M.A.R.T. disk status. Copy a plain-text summary in one click.
 - **Stay on top of alerts**: View offline servers, high-load warnings, triggered Beszel alerts, failed systemd services, and (with Metrix.Bar Plus) incoming Beszel webhook or email alert messages in one clean Alerts view. Enable desktop notifications to jump straight to the affected server.
 - **Monitor from anywhere on your screen**: Customize the menu bar readout (online count, bandwidth, CPU, or macOS sparklines), glance at live stats and alert islands in the screen notch (Plus), or pin Overview, Single Server, and Alerts desktop widgets.

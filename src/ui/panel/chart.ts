@@ -9,7 +9,7 @@ import {
 } from "../../beszel/types.ts";
 import { t, type Lang } from "../../host/bridge.ts";
 import { h, splitSeries, T, type VNode } from "../kit.ts";
-import { cardClass, PAL, pill, statusDot } from "../theme.ts";
+import { cardClass, PAL, pill, statusDot, terminalBar, terminalInk } from "../theme.ts";
 import type { PanelActions, PanelState } from "./types.ts";
 
 interface ChartLine {
@@ -72,7 +72,7 @@ function buildChartConfig(
       lines: [
         {
           name: isCpu ? "CPU %" : t(lang, "内存 %", "Memory %"),
-          color: isCpu ? PAL.blue : PAL.emerald,
+          color: isCpu ? PAL.indigo : PAL.emerald,
           runs: buildRuns(
             points,
             (s) => {
@@ -116,7 +116,7 @@ function buildChartConfig(
       {
         legend: t(lang, "读", "Read"),
         series: (u) => t(lang, `读取 (${u})`, `Read (${u})`),
-        color: PAL.blue,
+        color: PAL.indigo,
       },
       {
         legend: t(lang, "写", "Write"),
@@ -124,6 +124,55 @@ function buildChartConfig(
         color: PAL.orange,
       },
     ],
+  );
+}
+
+function chartPicker<Value extends string>(
+  key: string,
+  label: string,
+  value: Value,
+  items: { value: Value; label: string }[],
+  onChange: (value: Value) => void,
+): VNode {
+  const selected = items.findIndex((item) => item.value === value);
+  return h(
+    "SegmentedBase",
+    {
+      key,
+      label,
+      value: selected,
+      onChange: (index: number) => {
+        const item = items[index];
+        if (item) onChange(item.value);
+      },
+    },
+    h(
+      "Part",
+      { name: "track", tw: "border border-border bg-background" },
+      ...items.map((item, index) => {
+        const active = index === selected;
+        return h(
+          "Part",
+          {
+            name: "segment",
+            index,
+            label: item.label,
+            width: 42,
+            height: 24,
+            focusRingColor: terminalInk(),
+            focusRingOffset: 0,
+            ...(active ? { background: terminalBar } : {}),
+            tw: active
+              ? "cursor-pointer hover:opacity-90 active:opacity-80"
+              : "cursor-pointer hover:bg-surfaceHover active:bg-surfacePressed",
+          },
+          T(item.label, {
+            tw: "text-[11px] font-mono font-semibold",
+            textColor: active ? "#ffffff" : "text",
+          }),
+        );
+      }),
+    ),
   );
 }
 
@@ -160,25 +209,24 @@ export function chartPanel(detail: Detail | null, state: PanelState, actions: Pa
       T(t(lang, "历史趋势", "History"), { tw: "text-[12px] font-semibold shrink-0" }),
       unitBadge ? pill(unitBadge, PAL.muted) : null,
       h("Spacer"),
-      h("Segmented", {
-        key: "period-picker",
-        value: historyPeriod,
-        items: (["1h", "12h", "24h", "7d"] as PeriodKey[]).map((value) => ({
-          label: value,
-          value,
-        })),
-        onChange: (value: string) => actions.onSetPeriod(value as PeriodKey),
-      }),
+      chartPicker(
+        "period-picker",
+        t(lang, "时段", "Time range"),
+        historyPeriod,
+        (["1h", "12h", "24h", "7d"] as PeriodKey[]).map((value) => ({ label: value, value })),
+        actions.onSetPeriod,
+      ),
     ),
     h(
       "Row",
       { tw: "items-center gap-2 w-full" },
-      h("Segmented", {
-        key: "metric-picker",
-        value: historyMetric,
-        items: metricItems,
-        onChange: (value: string) => actions.onSetMetric(value as MetricTab),
-      }),
+      chartPicker(
+        "metric-picker",
+        t(lang, "指标", "Metric"),
+        historyMetric,
+        metricItems,
+        actions.onSetMetric,
+      ),
       h("Spacer"),
       ...legend.map((item) =>
         h(

@@ -122,7 +122,7 @@ async function refresh(): Promise<void> {
   const run = ++refreshVersion;
   const conn = store.connectionKey.value;
   store.refreshingRef.value = true;
-  store.setError("");
+  if (store.systemsRef.value.length) store.setError("");
 
   if (!store.configured.value) {
     store.setError("config");
@@ -145,6 +145,7 @@ async function refresh(): Promise<void> {
     ]);
     if (run !== refreshVersion || conn !== store.connectionKey.value) return;
 
+    store.setError("");
     const nextSystems = sortSystems(systemsRes.items ?? [], "severity", true);
     const now = Date.now();
     store.systemsRef.value = nextSystems;

@@ -1,6 +1,6 @@
 import { t } from "../../host/bridge.ts";
 import { h, Icon, T, type Child, type VNode } from "../kit.ts";
-import { cardClass } from "../theme.ts";
+import { cardClass, darkPanel, terminalInk, terminalBar } from "../theme.ts";
 import { alertsContent } from "./alerts.ts";
 import { detailContent } from "./detail.ts";
 import { fleetListPane } from "./fleet.ts";
@@ -17,19 +17,24 @@ function panelShell(
 ): VNode {
   const wide = allowWide && (state.isWide || state.isStandaloneWindow);
   return h(
-    "Column",
+    "Themed",
     {
+      theme: darkPanel() ? "vantablack" : "white",
       preferredWidth: wide
         ? state.viewportWidth > 0
           ? Math.min(1080, Math.max(760, state.viewportWidth))
           : 920
         : FLYOUT_WIDTH,
-      preferredHeight: wide ? Math.max(560, state.viewportHeight || 640) : FLYOUT_HEIGHT,
-      safeArea: true,
+      preferredHeight: wide
+        ? Math.max(560, state.viewportHeight || 640)
+        : state.screen.kind === "setup" || state.screen.kind === "error"
+          ? 300
+          : FLYOUT_HEIGHT,
+
       tw: "size-full min-w-0 min-h-0 text-text bg-background",
       shortcuts,
     },
-    ...children,
+    h("Column", { safeArea: true, tw: "size-full min-w-0 min-h-0" }, ...children),
   );
 }
 
@@ -38,6 +43,32 @@ function setupOrErrorCard(state: PanelState, actions: PanelActions, failed: bool
   const showSettingsBtn =
     state.canOpenSettings &&
     (!failed || state.errorKind === "auth" || state.errorKind === "config");
+  const action = (
+    key: string,
+    label: string,
+    icon: "settings" | "refresh",
+    onClick: () => void,
+    primary: boolean,
+  ) => {
+    const disabled = icon === "refresh" && state.refreshing;
+    const color = primary ? "#ffffff" : terminalInk();
+    return h(
+      "ButtonBase",
+      {
+        key,
+        label,
+        height: 30,
+        disabled,
+        focusRingColor: terminalInk(),
+        border: [1, primary ? terminalBar : "border"],
+        background: primary ? terminalBar : "background",
+        tw: `px-3 gap-1.5 ${disabled ? "" : primary ? "cursor-pointer hover:opacity-90 active:opacity-80" : "cursor-pointer hover:bg-surfaceHover active:bg-surfacePressed"}`,
+        ...(disabled ? {} : { onClick }),
+      },
+      Icon(icon, 14, color),
+      T(label, { tw: "font-mono font-semibold text-[12px]", textColor: color }),
+    );
+  };
   return h(
     "Column",
     { tw: "flex-1 min-h-0 items-center justify-center px-6 pb-6" },
@@ -48,8 +79,8 @@ function setupOrErrorCard(state: PanelState, actions: PanelActions, failed: bool
       },
       h(
         "Box",
-        { width: 36, height: 36, radius: 10, background: "surfaceHover", center: true },
-        Icon(failed ? "alert" : "server", 18, "text"),
+        { width: 36, height: 36, background: "surfaceHover", center: true },
+        Icon(failed ? "alert" : "server", 18, failed ? "danger" : terminalInk()),
       ),
       T(
         failed ? t(lang, "连接失败", "Couldn't connect") : t(lang, "连接 Beszel", "Connect Beszel"),
@@ -70,18 +101,22 @@ function setupOrErrorCard(state: PanelState, actions: PanelActions, failed: bool
             "Row",
             { tw: "gap-2 mt-1 items-center justify-center" },
             showSettingsBtn
-              ? h(failed ? "Button" : "PrimaryButton", {
-                  key: "open-settings",
-                  text: t(lang, "打开设置", "Open Settings"),
-                  onClick: actions.onOpenSettings,
-                })
+              ? action(
+                  "open-settings",
+                  t(lang, "打开设置", "Open Settings"),
+                  "settings",
+                  actions.onOpenSettings,
+                  true,
+                )
               : null,
             failed
-              ? h("Button", {
-                  key: "retry-connect",
-                  text: t(lang, "重试", "Retry"),
-                  onClick: actions.onRefresh,
-                })
+              ? action(
+                  "retry-connect",
+                  t(lang, "重试", "Retry"),
+                  "refresh",
+                  actions.onRefresh,
+                  !showSettingsBtn,
+                )
               : null,
           )
         : null,

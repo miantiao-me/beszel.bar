@@ -23,6 +23,7 @@ export interface View {
 export interface SurfaceContext {
   lang: Lang;
   configured: boolean;
+  refreshing: boolean;
   serverUrl: string;
   systems: SystemRecord[];
   fleetSummary: FleetSummary;

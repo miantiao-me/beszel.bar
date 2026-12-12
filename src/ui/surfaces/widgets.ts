@@ -1,6 +1,6 @@
 import { clamp } from "es-toolkit";
 import { formatRate, levelTone, statusTone, statusWord, uptime } from "../../beszel/format.ts";
-import { systemBandwidthBytes } from "../../beszel/metrics.ts";
+import { sortSystems, systemBandwidthBytes } from "../../beszel/metrics.ts";
 import type { SystemRecord } from "../../beszel/types.ts";
 import { t, type Lang } from "../../host/bridge.ts";
 import { SERVER_SVG } from "../icons.ts";
@@ -9,18 +9,18 @@ import { PAL } from "../theme.ts";
 import type { SurfaceContext } from "./types.ts";
 
 type Family = "small" | "medium" | "large";
-type WidgetColor = "primary" | "secondary" | "accent" | "success" | "warning" | "error";
+type WidgetColor = "primary" | "secondary" | typeof PAL.indigo | "success" | "warning" | "error";
 
 const TONE_COLOR: Record<Tone, WidgetColor> = {
   success: "success",
   warning: "warning",
   danger: "error",
-  accent: "accent",
+  accent: PAL.indigo,
   muted: "secondary",
 };
 
 const wColor = (tone: Tone): WidgetColor => TONE_COLOR[tone];
-const pct = (v: number) => `${Math.round(v)}%`;
+const pct = (v: number) => (Number.isFinite(v) ? `${Math.round(v)}%` : "—");
 const wText = (text: string, props: Record<string, unknown> = {}) =>
   h("Text", { text, maxLines: 1, ...props });
 
@@ -31,11 +31,11 @@ function wRow(left: VNode, right: VNode, gap = 8): VNode {
 function wHeader(title: string, trailing?: VNode | null): VNode {
   return h(
     "Row",
-    { gap: 6, alignItems: "center" },
-    h("Icon", { svg: SERVER_SVG, size: 14, color: "primary" }),
-    wText(title, { fontSize: 13, fontWeight: 600 }),
+    { gap: 5, alignItems: "center", ...($metrix.platform === "windows" ? { height: 24 } : {}) },
+    h("Icon", { svg: SERVER_SVG, size: 14, color: PAL.indigo }),
+    wText(title === "Beszel" ? "BESZEL" : title, { fontSize: 12, fontWeight: 700 }),
     h("Spacer"),
-    trailing ?? null,
+    $metrix.platform === "windows" ? null : (trailing ?? null),
   );
 }
 
@@ -51,12 +51,19 @@ function wNote(header: VNode, message: string, detail?: string): VNode {
   );
 }
 
-function wBar(label: string, value: number): VNode {
+function wBar(label: string, value: number, normal: string): VNode {
   return h(
     "Column",
     { gap: 4 },
-    wRow(wText(label, { fontSize: 12 }), wText(pct(value), { fontSize: 12, fontWeight: 600 }), 6),
-    h("Progress", { value: clamp(value / 100, 0, 1), color: wColor(levelTone(value)) }),
+    wRow(
+      wText(label, { fontSize: 10, color: "secondary" }),
+      wText(pct(value), { fontSize: 12, fontWeight: 700 }),
+      6,
+    ),
+    h("Progress", {
+      value: Number.isFinite(value) ? clamp(value / 100, 0, 1) : 0,
+      color: value >= 65 ? wColor(levelTone(value)) : normal,
+    }),
   );
 }
 
@@ -64,9 +71,9 @@ function metricBarsGrid(info: { cpu: number; mp: number; dp: number }, lang: Lan
   return h(
     "Grid",
     { columns: 3, gap: 10 },
-    wBar("CPU", info.cpu),
-    wBar(t(lang, "内存", "MEM"), info.mp),
-    wBar(t(lang, "磁盘", "DISK"), info.dp),
+    wBar("CPU", info.cpu, PAL.indigo),
+    wBar(t(lang, "内存", "MEM"), info.mp, PAL.emerald),
+    wBar(t(lang, "磁盘", "DSK"), info.dp, PAL.purple),
   );
 }
 
@@ -105,10 +112,11 @@ function singleSystemWidget(ctx: SurfaceContext, family: Family): VNode {
       "Column",
       { gap: 6 },
       header,
+      h("Divider"),
       h("Spacer"),
-      wBar("CPU", info.cpu),
-      wBar(t(lang, "内存", "MEM"), info.mp),
-      wBar(t(lang, "磁盘", "DISK"), info.dp),
+      wBar("CPU", info.cpu, PAL.indigo),
+      wBar(t(lang, "内存", "MEM"), info.mp, PAL.emerald),
+      wBar(t(lang, "磁盘", "DSK"), info.dp, PAL.purple),
     );
   }
   const bw = systemBandwidthBytes(info);
@@ -143,6 +151,7 @@ function singleSystemWidget(ctx: SurfaceContext, family: Family): VNode {
     "Column",
     { gap: 10 },
     header,
+    h("Divider"),
     bars,
     ctx.caps.widgetChart && (cpuPts.length > 1 || memPts.length > 1)
       ? h("Chart", {
@@ -151,7 +160,7 @@ function singleSystemWidget(ctx: SurfaceContext, family: Family): VNode {
           yDomain: [0, 100],
           strokeWidth: 1.5,
           series: [
-            ...(cpuPts.length > 1 ? [{ color: PAL.blue, points: cpuPts }] : []),
+            ...(cpuPts.length > 1 ? [{ color: PAL.indigo, points: cpuPts }] : []),
             ...(memPts.length > 1 ? [{ color: PAL.emerald, points: memPts }] : []),
           ],
         })
@@ -176,12 +185,13 @@ function alertsWidget(ctx: SurfaceContext, family: Family): VNode {
   const total = attn.length + inboxUnreadKeys.size;
   const header = wHeader(
     "Beszel",
-    family === "small"
+    family === "small" || !total
       ? null
-      : wText(
-          total ? t(lang, `${total} 项告警`, `${total} alerts`) : t(lang, "全部正常", "All clear"),
-          { fontSize: 11, fontWeight: 600, color: total ? "warning" : "success" },
-        ),
+      : wText(t(lang, `${total} 项告警`, `${total} alerts`), {
+          fontSize: 11,
+          fontWeight: 600,
+          color: "warning",
+        }),
   );
   if (total === 0) {
     return wNote(
@@ -219,7 +229,8 @@ function alertsWidget(ctx: SurfaceContext, family: Family): VNode {
     "Column",
     { gap: 8 },
     header,
-    ...combined.map((item) =>
+    ...combined.flatMap((item) => [
+      h("Divider"),
       wRow(
         wText(item.title, {
           fontSize: 12,
@@ -228,7 +239,7 @@ function alertsWidget(ctx: SurfaceContext, family: Family): VNode {
         }),
         wText(item.sub, { fontSize: 11, color: "secondary" }),
       ),
-    ),
+    ]),
     h("Spacer"),
   );
 }
@@ -238,7 +249,7 @@ function overviewWidget(ctx: SurfaceContext, family: Family): VNode {
   const color = wColor(ctx.verdictTone);
   const header = wHeader(
     "Beszel",
-    family === "small" || !systems.length
+    family === "small" || !systems.length || (family === "large" && color === "success")
       ? null
       : wText(ctx.verdictText, { fontSize: 11, fontWeight: 600, color }),
   );
@@ -251,101 +262,118 @@ function overviewWidget(ctx: SurfaceContext, family: Family): VNode {
   }
   if (!systems.length) return wNote(header, ctx.verdictText);
 
+  const online = `${summary.up} / ${summary.total}`;
+  const cpu = summary.up ? pct(summary.avgCpu) : "—";
+  const bandwidth = summary.up ? formatRate(summary.totalBandwidthBytes, true) : "—";
+  const stat = (label: string, value: string, ink: WidgetColor = "primary") =>
+    h(
+      "Column",
+      { gap: 2 },
+      wText(label, { fontSize: 10, color: "secondary" }),
+      wText(value, { fontSize: value.length > 6 ? 12 : 15, fontWeight: 700, color: ink }),
+    );
   if (family === "small") {
     return h(
       "Column",
       { gap: 4 },
       header,
+      h("Divider"),
       h("Spacer"),
-      h(
-        "Row",
-        { gap: 4, alignItems: "end" },
-        wText(String(summary.up), {
-          fontSize: 30,
-          fontWeight: 700,
-          color: summary.up === summary.total ? "primary" : color,
-        }),
-        wText(`/ ${summary.total} ${t(lang, "在线", "up")}`, { fontSize: 12, color: "secondary" }),
+      wRow(
+        wText(online, { fontSize: 21, fontWeight: 700 }),
+        wText(t(lang, "在线", "UP"), { fontSize: 10, color: "secondary" }),
       ),
-      wText(ctx.verdictText, { fontSize: 11, color, maxLines: 2 }),
+      color === "success" ? null : wText(ctx.verdictText, { fontSize: 11, color }),
+      h("Spacer"),
+      h("Grid", { columns: 2, gap: 6 }, stat("CPU", cpu), stat(t(lang, "带宽", "NET"), bandwidth)),
     );
   }
-
-  if (family === "medium") {
-    return h(
+  const large = family === "large";
+  const hosts = sortSystems(systems, "severity", true).slice(
+    0,
+    large ? 5 : $metrix.platform === "windows" ? 3 : 4,
+  );
+  const col = (value: string, ink: WidgetColor = "secondary", wide = false) =>
+    h(
       "Column",
-      { gap: 7 },
-      header,
-      h("Spacer"),
-      ...systems.slice(0, 4).map((system) => {
-        const info = system.info;
-        const live = system.status === "up" && info;
-        return wRow(
-          wText(system.name, {
-            fontSize: 12,
-            fontWeight: 500,
-            color: live ? "primary" : wColor(statusTone(system.status)),
-          }),
-          live
-            ? wText(
-                `CPU ${pct(info.cpu)} · ${t(lang, "内存", "MEM")} ${pct(info.mp)} · ${t(lang, "磁盘", "DISK")} ${pct(info.dp)}`,
-                {
-                  fontSize: 11,
-                  color:
-                    Math.max(info.cpu, info.mp, info.dp) >= 65
-                      ? wColor(levelTone(Math.max(info.cpu, info.mp, info.dp)))
-                      : "secondary",
-                },
-              )
-            : wText(statusWord(system.status, lang), {
-                fontSize: 11,
-                color: wColor(statusTone(system.status)),
-              }),
-        );
-      }),
-      h("Spacer"),
+      { width: wide ? 64 : 42, alignItems: "end" },
+      wText(value, { fontSize: 11, fontWeight: 600, color: ink }),
     );
-  }
-
-  const cpuSpark = ctx.fleetHistory.map((p) => p.avgCpu).slice(-32);
+  const reading = (value: number | undefined) =>
+    col(
+      value === undefined ? "—" : pct(value),
+      value === undefined ? "secondary" : value >= 65 ? wColor(levelTone(value)) : "primary",
+    );
+  const spark = ctx.fleetHistory.slice(-32).map((sample) => sample.avgCpu);
   return h(
     "Column",
-    { gap: 8 },
+    { gap: large ? 6 : 4 },
     header,
-    ctx.caps.widgetChart && cpuSpark.length > 1
+    h("Divider"),
+    large
+      ? h(
+          "Grid",
+          { columns: 3, gap: 5 },
+          stat(t(lang, "在线", "ONLINE"), online, summary.down ? "error" : "primary"),
+          stat(
+            t(lang, "平均 CPU", "AVG CPU"),
+            cpu,
+            summary.avgCpu >= 65 ? wColor(levelTone(summary.avgCpu)) : "primary",
+          ),
+          stat(t(lang, "带宽", "BANDWIDTH"), bandwidth),
+        )
+      : null,
+    large && ctx.caps.widgetChart && spark.length > 1
       ? h("Chart", {
           type: "line",
-          height: 36,
+          height: 32,
           yDomain: [0, 100],
           strokeWidth: 1.5,
-          series: [{ color: PAL.blue, points: cpuSpark }],
+          series: [{ color: PAL.indigo, points: spark }],
         })
       : null,
-    ...systems.slice(0, 5).flatMap((system, index) => {
-      const info = system.info;
-      const live = system.status === "up" && info;
+    h(
+      "Row",
+      { gap: 4, alignItems: "center" },
+      wText(t(lang, "主机", "HOST"), { fontSize: 10, color: "secondary" }),
+      h("Spacer"),
+      col("CPU"),
+      col(t(lang, "内存", "MEM")),
+      col(t(lang, "磁盘", "DSK")),
+      large ? col(t(lang, "运行", "UPTIME"), "secondary", true) : null,
+    ),
+    ...hosts.flatMap((system) => {
+      const info = system.status === "up" ? system.info : undefined;
+      const ink = wColor(statusTone(system.status));
       return [
-        index ? h("Divider") : null,
+        large ? h("Divider") : null,
         h(
-          "Column",
-          { gap: 4 },
-          wRow(
-            wText(system.name, { fontSize: 12, fontWeight: 600 }),
-            wText(live ? uptime(info.u, lang) : statusWord(system.status, lang), {
-              fontSize: 11,
-              color: live ? "secondary" : wColor(statusTone(system.status)),
-            }),
-            6,
-          ),
-          live ? metricBarsGrid(info, lang) : null,
+          "Row",
+          { gap: 4, alignItems: "center" },
+          wText(system.name, { fontSize: 12, fontWeight: 600, color: info ? "primary" : ink }),
+          h("Spacer"),
+          reading(info?.cpu),
+          reading(info?.mp),
+          !large && !info ? col(statusWord(system.status, lang), ink) : reading(info?.dp),
+          large
+            ? col(
+                info ? uptime(info.u, lang) : statusWord(system.status, lang),
+                info ? "secondary" : ink,
+                true,
+              )
+            : null,
         ),
       ];
     }),
-    systems.length > 5
-      ? wText(t(lang, `另 ${systems.length - 5} 台`, `${systems.length - 5} more`), {
-          fontSize: 11,
-          color: "secondary",
-        })
+    large && systems.length > hosts.length
+      ? wText(
+          t(
+            lang,
+            `另 ${systems.length - hosts.length} 台`,
+            `${systems.length - hosts.length} more`,
+          ),
+          { fontSize: 11, color: "secondary" },
+        )
       : null,
     h("Spacer"),
   );
@@ -362,5 +390,10 @@ export function buildWidgets(
     if (ctx.widgetMode === "alerts") return alertsWidget(ctx, family);
     return overviewWidget(ctx, family);
   };
-  return { small: render("small"), medium: render("medium"), large: render("large") };
+  const windows = $metrix.platform === "windows";
+  return {
+    small: render(windows ? "medium" : "small"),
+    medium: render(windows ? "small" : "medium"),
+    large: render("large"),
+  };
 }

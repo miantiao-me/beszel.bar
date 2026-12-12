@@ -116,8 +116,10 @@ export function buildNotch(
           {
             key: `na-${item.id}`,
             label: item.title,
+            focusRingColor: "#bda7ff",
+            focusRingOffset: -2,
             onClick: () => ctx.onOpenSystem(item.systemId),
-            tw: "flex-row items-center gap-2 px-2.5 py-2 cursor-pointer hover:bg-[#ffffff14] w-full",
+            tw: "flex-row items-center gap-2 px-2.5 py-2 cursor-pointer hover:bg-[#ffffff14] active:bg-[#ffffff28] focus-visible:bg-[#ffffff28] w-full",
           },
           statusDot(item.severity === "critical" ? PAL.red : PAL.yellow, 6),
           T(item.title, {
@@ -136,8 +138,10 @@ export function buildNotch(
               {
                 key: `nh-${s.id}`,
                 label: s.name,
+                focusRingColor: "#bda7ff",
+                focusRingOffset: -2,
                 onClick: () => ctx.onOpenSystem(s.id),
-                tw: "flex-row items-center gap-2 px-2.5 py-1.5 cursor-pointer hover:bg-[#ffffff14] w-full",
+                tw: "flex-row items-center gap-2 px-2.5 py-1.5 cursor-pointer hover:bg-[#ffffff14] active:bg-[#ffffff28] focus-visible:bg-[#ffffff28] w-full",
               },
               statusDot(PAL.green, 6),
               T(s.name, {
@@ -191,16 +195,20 @@ export function buildNotch(
         }),
       ),
       h("Spacer"),
-      h(
-        "ButtonBase",
-        {
-          key: "notch-refresh",
-          label: t(lang, "刷新", "Refresh"),
-          onClick: ctx.onRefresh,
-          tw: "w-6 h-6 rounded-md items-center justify-center cursor-pointer hover:bg-[#ffffff18]",
-        },
-        Icon("refresh", 13, "#ffffffa0"),
-      ),
+      ctx.configured
+        ? h(
+            "ButtonBase",
+            {
+              key: "notch-refresh",
+              label: t(lang, "刷新", "Refresh"),
+              focusRingColor: "#bda7ff",
+              disabled: ctx.refreshing,
+              ...(ctx.refreshing ? {} : { onClick: ctx.onRefresh }),
+              tw: `w-6 h-6 items-center justify-center ${ctx.refreshing ? "" : "cursor-pointer hover:bg-[#ffffff18] active:bg-[#ffffff28] focus-visible:bg-[#ffffff28]"}`,
+            },
+            Icon("refresh", 13, "#ffffffa0"),
+          )
+        : null,
     ),
     h(
       "Row",
@@ -224,7 +232,7 @@ export function buildNotch(
         "nk-cpu",
         t(lang, "平均 CPU", "Avg CPU"),
         summary.up > 0 ? `${Math.round(summary.avgCpu)}%` : "—",
-        metricHex(summary.avgCpu, PAL.blue),
+        metricHex(summary.avgCpu, PAL.indigo),
         cpuSpark,
         summary.avgCpu >= 65 ? metricHex(summary.avgCpu) : "#ffffff",
       ),
