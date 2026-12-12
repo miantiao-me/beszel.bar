@@ -40,6 +40,8 @@ export interface BarManifest {
   windowStyle?: "standard" | "immersive";
   widget?: boolean;
   notch?: boolean;
+  keepAlive?: boolean;
+  pauseOnBattery?: boolean;
   homepage?: string;
   license?: string;
   permissions?: {
@@ -83,6 +85,8 @@ export function renderBar(manifest: BarManifest, script: string): string {
     ["window-style", manifest.windowStyle],
     ["widget", manifest.widget ? "true" : undefined],
     ["notch", manifest.notch ? "true" : undefined],
+    ["keep-alive", manifest.keepAlive ? "true" : undefined],
+    ["pause-on-battery", manifest.pauseOnBattery ? "true" : undefined],
     ["homepage", manifest.homepage],
     ["license", manifest.license],
   ];

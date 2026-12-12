@@ -3,9 +3,12 @@ import { ref } from "vue";
 
 export type Lang = "zh" | "en";
 
+export type OpenMode = "flyout" | "dialog" | "window" | "fullscreen";
+
 export interface Env {
   inputs: Record<string, unknown>;
   reason?: string;
+  openMode?: OpenMode;
   viewport?: {
     width: number;
     height: number;
@@ -24,6 +27,7 @@ export interface Capabilities {
   notchActivity: boolean;
   notchSetState: boolean;
   widgetChart: boolean;
+  settingsOpen: boolean;
   inboxBoxes: boolean;
   inboxList: boolean;
   inboxMessage: boolean;
@@ -45,6 +49,7 @@ export const DEFAULT_CAPS: Capabilities = {
   notchActivity: false,
   notchSetState: false,
   widgetChart: false,
+  settingsOpen: false,
   inboxBoxes: false,
   inboxList: false,
   inboxMessage: false,
@@ -58,6 +63,7 @@ const CAP_MAP: [keyof Capabilities, string][] = [
   ["notchActivity", "render.notch.activity"],
   ["notchSetState", "notch.setState"],
   ["widgetChart", "render.widget.chart"],
+  ["settingsOpen", "settings.open"],
   ["inboxBoxes", "inbox.boxes"],
   ["inboxList", "inbox.list"],
   ["inboxMessage", "inbox.message"],
@@ -130,6 +136,10 @@ export function logHost(...args: unknown[]): void {
 
 export function openHostPanel(): void {
   void $metrix.panel?.open().catch(() => {});
+}
+
+export function openHostSettings(section?: "inputs" | "privacy" | "presentation" | "inbox"): void {
+  void $metrix.settings?.open(section ? { section } : undefined).catch(() => {});
 }
 
 export function expandHostNotch(durationMs = 6000): void {

@@ -15,12 +15,16 @@ function panelShell(
   allowWide: boolean,
   ...children: Child[]
 ): VNode {
-  const wide = allowWide && state.isWide;
+  const wide = allowWide && (state.isWide || state.isStandaloneWindow);
   return h(
     "Column",
     {
-      preferredWidth: wide ? Math.min(1080, state.viewportWidth) : FLYOUT_WIDTH,
-      preferredHeight: wide ? Math.max(560, state.viewportHeight || 620) : FLYOUT_HEIGHT,
+      preferredWidth: wide
+        ? state.viewportWidth > 0
+          ? Math.min(1080, Math.max(760, state.viewportWidth))
+          : 920
+        : FLYOUT_WIDTH,
+      preferredHeight: wide ? Math.max(560, state.viewportHeight || 640) : FLYOUT_HEIGHT,
       safeArea: true,
       tw: "size-full min-w-0 min-h-0 text-text bg-background",
       shortcuts,
@@ -31,6 +35,9 @@ function panelShell(
 
 function setupOrErrorCard(state: PanelState, actions: PanelActions, failed: boolean): VNode {
   const { lang } = state;
+  const showSettingsBtn =
+    state.canOpenSettings &&
+    (!failed || state.errorKind === "auth" || state.errorKind === "config");
   return h(
     "Column",
     { tw: "flex-1 min-h-0 items-center justify-center px-6 pb-6" },
@@ -58,8 +65,25 @@ function setupOrErrorCard(state: PanelState, actions: PanelActions, failed: bool
             ),
         { tw: "text-[11.5px] text-textMuted text-center leading-snug" },
       ),
-      failed
-        ? h("Button", { text: t(lang, "重试", "Retry"), onClick: actions.onRefresh, tw: "mt-1" })
+      showSettingsBtn || failed
+        ? h(
+            "Row",
+            { tw: "gap-2 mt-1 items-center justify-center" },
+            showSettingsBtn
+              ? h(failed ? "Button" : "PrimaryButton", {
+                  key: "open-settings",
+                  text: t(lang, "打开设置", "Open Settings"),
+                  onClick: actions.onOpenSettings,
+                })
+              : null,
+            failed
+              ? h("Button", {
+                  key: "retry-connect",
+                  text: t(lang, "重试", "Retry"),
+                  onClick: actions.onRefresh,
+                })
+              : null,
+          )
         : null,
     ),
   );

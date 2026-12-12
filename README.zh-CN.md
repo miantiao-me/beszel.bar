@@ -17,7 +17,7 @@
 
 ## 安装与连接
 
-1. 需要 **Metrix.Bar 0.3.0+**。下载 [beszel.bar](dist/beszel.bar?raw=1) 并导入 [Metrix.Bar](https://metrix.bar/)。
+1. 需要 **Metrix.Bar 0.4.1+**。下载 [beszel.bar](dist/beszel.bar?raw=1) 并导入 [Metrix.Bar](https://metrix.bar/)。
 2. 打开看板设置并填写：
    - **服务器地址**：你的 Beszel 地址（如 `https://beszel.example.com` 或内网地址 `http://10.0.0.2:8090`）。
    - **邮箱与密码**：Beszel 登录凭据（建议在 Beszel 中创建专用只读账号，凭据安全保存在系统钥匙串中）。

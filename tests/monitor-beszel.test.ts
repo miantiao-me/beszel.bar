@@ -318,7 +318,7 @@ test("alerts, wide split view, notch, single-server widget, and credential reset
   assert.ok(wideView.notch, "应生成刘海屏视图");
 
   // Notification click navigates directly to the server detail and opens panel.
-  dashboard.event("system", { type: "notification.click", tag: "beszel-sys-b" });
+  await dashboard.event("system", { type: "notification.click", tag: "beszel-sys-b" });
   assert.equal(openedPanel, 1);
 
   // Changing server origin resets cached token & systems immediately.
@@ -550,7 +550,7 @@ test("re-probes inbox.remove on inboxchange and retries transient inbox busy err
 
   // Inbox is bound AFTER initial scheduled(); inboxchange must re-probe capabilities and enable delete.
   bound = true;
-  dashboard.event("inboxchange", { inboxIds: ["box-late"] });
+  await dashboard.event("inboxchange", { inboxIds: ["box-late"] });
   await settled();
   await settled();
   await settled();

@@ -1,4 +1,4 @@
-<bar protocol-version="0" min-app-version="0.3.0" id="beszel" title="Beszel" version="0.2.0" description="Monitor your self-hosted Beszel servers, containers, and alerts." icon="tabler:server" category="monitor" refresh="1m" material="solid" open-mode="flyout" window-style="standard" widget="true" notch="true" homepage="https://github.com/miantiao-me/beszel.bar" license="Apache-2.0">
+<bar protocol-version="0" min-app-version="0.4.1" id="beszel" title="Beszel" version="0.3.0" description="Monitor your self-hosted Beszel servers, containers, and alerts." icon="tabler:server" category="monitor" refresh="1m" material="solid" open-mode="flyout" window-style="standard" widget="true" notch="true" keep-alive="true" pause-on-battery="true" homepage="https://github.com/miantiao-me/beszel.bar" license="Apache-2.0">
   <locale lang="zh-Hans" title="Beszel" description="监控自建 Beszel 主机、容器与告警。" />
   <permissions>
     <network origin="{{ inputs.server }}" from-url="true" allow-http="true" />
@@ -103,6 +103,7 @@ var DEFAULT_CAPS = {
 	notchActivity: false,
 	notchSetState: false,
 	widgetChart: false,
+	settingsOpen: false,
 	inboxBoxes: false,
 	inboxList: false,
 	inboxMessage: false,
@@ -115,6 +116,7 @@ var CAP_MAP = [
 	["notchActivity", "render.notch.activity"],
 	["notchSetState", "notch.setState"],
 	["widgetChart", "render.widget.chart"],
+	["settingsOpen", "settings.open"],
 	["inboxBoxes", "inbox.boxes"],
 	["inboxList", "inbox.list"],
 	["inboxMessage", "inbox.message"],
@@ -174,6 +176,9 @@ function logHost(...args) {
 }
 function openHostPanel() {
 	$metrix.panel?.open().catch(() => {});
+}
+function openHostSettings(section) {
+	$metrix.settings?.open(section ? { section } : void 0).catch(() => {});
 }
 function expandHostNotch(durationMs = 6e3) {
 	$metrix.notch?.setState("expanded", { durationMs }).catch(() => {});
@@ -1425,6 +1430,8 @@ function createBeszelStore(onConnectionReset) {
 	const widgetMode = computed(() => enumInput(envRef.value.inputs.widgetMode, WIDGET_MODES, "overview"));
 	const widgetSystem = computed(() => typeof envRef.value.inputs.widgetSystem === "string" ? envRef.value.inputs.widgetSystem.trim() : "");
 	const notifyEnabled = computed(() => envRef.value.inputs.notify === true);
+	const openMode = computed(() => envRef.value.openMode);
+	const isStandaloneWindow = computed(() => envRef.value.openMode === "window" || envRef.value.openMode === "fullscreen");
 	const isWide = computed(() => (envRef.value.viewport?.width ?? 0) >= WIDE_BREAKPOINT);
 	const currentLayout = computed(() => layoutOverrideRef.value ?? (isWide.value ? "table" : "cards"));
 	const isInitialLoading = computed(() => refreshingRef.value && updatedAtRef.value === 0);
@@ -1470,6 +1477,8 @@ function createBeszelStore(onConnectionReset) {
 	const panelState = computed(() => ({
 		lang: lang.value,
 		screen: screen.value,
+		openMode: openMode.value,
+		isStandaloneWindow: isStandaloneWindow.value,
 		viewportWidth: envRef.value.viewport?.width ?? 0,
 		viewportHeight: envRef.value.viewport?.height ?? 0,
 		isWide: isWide.value,
@@ -1502,7 +1511,8 @@ function createBeszelStore(onConnectionReset) {
 		inboxUnreadKeys: unreadInboxKeys.value,
 		expandedInboxKey: expandedInboxKeyRef.value,
 		inboxBusy: inboxBusyRef.value,
-		canInboxRemove: capsRef.value.inboxRemove
+		canInboxRemove: capsRef.value.inboxRemove,
+		canOpenSettings: capsRef.value.settingsOpen
 	}));
 	const surfaceData = computed(() => ({
 		lang: lang.value,
@@ -1639,7 +1649,7 @@ function createBeszelStore(onConnectionReset) {
 	function syncEnv(env) {
 		hydrateOnce();
 		const prev = envRef.value;
-		if (!sameValue(prev.inputs, env.inputs) || prev.viewport?.width !== env.viewport?.width || prev.viewport?.height !== env.viewport?.height) envRef.value = env;
+		if (!sameValue(prev.inputs, env.inputs) || prev.openMode !== env.openMode || prev.viewport?.width !== env.viewport?.width || prev.viewport?.height !== env.viewport?.height) envRef.value = env;
 		const nextCreds = {
 			email: readSecret("email"),
 			password: readSecret("password")
@@ -2221,9 +2231,10 @@ function systemTable(list, state, actions, selectedId) {
 	}));
 }
 function fleetListPane(state, actions) {
-	const { lang, isWide, currentLayout, sortedSystems: sorted, selectedSystem } = state;
+	const { lang, isWide, isStandaloneWindow, viewportWidth, currentLayout, sortedSystems: sorted, selectedSystem } = state;
+	const cardColumns = !isWide && isStandaloneWindow ? viewportWidth >= 680 ? 3 : 2 : 2;
 	const listContent = sorted.length ? currentLayout === "cards" ? h$1("Grid", {
-		columns: 2,
+		columns: cardColumns,
 		gap: 8,
 		tw: "w-full"
 	}, ...sorted.map((system) => systemCard(system, lang, actions, selectedSystem?.id === system.id))) : systemTable(sorted, state, actions, selectedSystem?.id ?? null) : h$1("Column", { tw: `${cardClass("p-4 items-center")} w-full` }, T(state.systems.length ? t(lang, "无匹配主机", "No matching servers") : state.isInitialLoading ? t(lang, "加载中…", "Loading…") : t(lang, "暂无主机", "No servers yet"), { tw: "text-[11.5px] text-textMuted" }));
@@ -2311,10 +2322,10 @@ function topHeader(state, actions, alertsBadge) {
 }
 // src/ui/panel/index.ts
 function panelShell(state, shortcuts, allowWide, ...children) {
-	const wide = allowWide && state.isWide;
+	const wide = allowWide && (state.isWide || state.isStandaloneWindow);
 	return h$1("Column", {
-		preferredWidth: wide ? Math.min(1080, state.viewportWidth) : 460,
-		preferredHeight: wide ? Math.max(560, state.viewportHeight || 620) : 540,
+		preferredWidth: wide ? state.viewportWidth > 0 ? Math.min(1080, Math.max(760, state.viewportWidth)) : 920 : 460,
+		preferredHeight: wide ? Math.max(560, state.viewportHeight || 640) : 540,
 		safeArea: true,
 		tw: "size-full min-w-0 min-h-0 text-text bg-background",
 		shortcuts
@@ -2322,17 +2333,22 @@ function panelShell(state, shortcuts, allowWide, ...children) {
 }
 function setupOrErrorCard(state, actions, failed) {
 	const { lang } = state;
+	const showSettingsBtn = state.canOpenSettings && (!failed || state.errorKind === "auth" || state.errorKind === "config");
 	return h$1("Column", { tw: "flex-1 min-h-0 items-center justify-center px-6 pb-6" }, h$1("Column", { tw: `${cardClass("p-5 gap-2.5 items-center w-full")} ${failed ? "border-[#ef444444]" : ""}` }, h$1("Box", {
 		width: 36,
 		height: 36,
 		radius: 10,
 		background: "surfaceHover",
 		center: true
-	}, Icon(failed ? "alert" : "server", 18, "text")), T(failed ? t(lang, "连接失败", "Couldn't connect") : t(lang, "连接 Beszel", "Connect Beszel"), { tw: "text-[14px] font-semibold text-center" }), T(failed ? `${state.errorMessage}${state.errorDetail && state.errorKind !== "http" ? `\n${state.errorDetail}` : ""}` : t(lang, "在设置中填写 Beszel 地址与账号即可开始。", "Enter your Beszel URL and account in settings."), { tw: "text-[11.5px] text-textMuted text-center leading-snug" }), failed ? h$1("Button", {
+	}, Icon(failed ? "alert" : "server", 18, "text")), T(failed ? t(lang, "连接失败", "Couldn't connect") : t(lang, "连接 Beszel", "Connect Beszel"), { tw: "text-[14px] font-semibold text-center" }), T(failed ? `${state.errorMessage}${state.errorDetail && state.errorKind !== "http" ? `\n${state.errorDetail}` : ""}` : t(lang, "在设置中填写 Beszel 地址与账号即可开始。", "Enter your Beszel URL and account in settings."), { tw: "text-[11.5px] text-textMuted text-center leading-snug" }), showSettingsBtn || failed ? h$1("Row", { tw: "gap-2 mt-1 items-center justify-center" }, showSettingsBtn ? h$1(failed ? "Button" : "PrimaryButton", {
+		key: "open-settings",
+		text: t(lang, "打开设置", "Open Settings"),
+		onClick: actions.onOpenSettings
+	}) : null, failed ? h$1("Button", {
+		key: "retry-connect",
 		text: t(lang, "重试", "Retry"),
-		onClick: actions.onRefresh,
-		tw: "mt-1"
-	}) : null));
+		onClick: actions.onRefresh
+	}) : null) : null));
 }
 function renderPanel(state, actions) {
 	const { screen, lang, isWide, selectedSystem } = state;
@@ -2893,6 +2909,7 @@ async function refresh() {
 }
 var actions = {
 	onRefresh: () => void refresh(),
+	onOpenSettings: () => openHostSettings("inputs"),
 	onOpenBeszel: (systemId) => {
 		const server = store.serverUrl.value;
 		if (server) openHostUrl(systemId ? `${server}/system/${encodeURIComponent(systemId)}` : server);

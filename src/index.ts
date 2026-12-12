@@ -10,6 +10,7 @@ import {
   initLanguage,
   invalidateHost,
   openHostPanel,
+  openHostSettings,
   openHostUrl,
   scheduleHost,
   type Env,
@@ -185,6 +186,7 @@ async function refresh(): Promise<void> {
 
 const actions: PanelActions = {
   onRefresh: () => void refresh(),
+  onOpenSettings: () => openHostSettings("inputs"),
   onOpenBeszel: (systemId?: string) => {
     const server = store.serverUrl.value;
     if (server) openHostUrl(systemId ? `${server}/system/${encodeURIComponent(systemId)}` : server);

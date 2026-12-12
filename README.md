@@ -17,7 +17,7 @@ Keep an eye on your self-hosted [Beszel](https://beszel.dev) servers from the me
 
 ## Install & Connect
 
-1. Requires **Metrix.Bar 0.3.0+**. Download [beszel.bar](dist/beszel.bar?raw=1) and import it into [Metrix.Bar](https://metrix.bar/).
+1. Requires **Metrix.Bar 0.4.1+**. Download [beszel.bar](dist/beszel.bar?raw=1) and import it into [Metrix.Bar](https://metrix.bar/).
 2. Open the dashboard settings and enter:
    - **Server URL**: Your Beszel address (for example `https://beszel.example.com` or a LAN address like `http://10.0.0.2:8090`).
    - **Email & Password**: Your Beszel account credentials (creating a dedicated read-only user in Beszel is recommended; credentials are stored in your OS Keychain).

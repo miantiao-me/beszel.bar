@@ -9,7 +9,7 @@ import type {
   SortKey,
   SystemRecord,
 } from "../../beszel/types.ts";
-import type { Lang } from "../../host/bridge.ts";
+import type { Lang, OpenMode } from "../../host/bridge.ts";
 import type { InboxAlert } from "../../inbox/parser.ts";
 import type { InboxItemOp } from "../../inbox/service.ts";
 import type { PanelScreen } from "../../store.ts";
@@ -20,6 +20,8 @@ export const FLYOUT_HEIGHT = 540;
 export interface PanelState {
   lang: Lang;
   screen: PanelScreen;
+  openMode?: OpenMode;
+  isStandaloneWindow: boolean;
   viewportWidth: number;
   viewportHeight: number;
   isWide: boolean;
@@ -53,10 +55,12 @@ export interface PanelState {
   expandedInboxKey: string | null;
   inboxBusy: Readonly<Record<string, InboxItemOp>>;
   canInboxRemove: boolean;
+  canOpenSettings: boolean;
 }
 
 export interface PanelActions {
   onRefresh: () => void;
+  onOpenSettings: () => void;
   onOpenBeszel: (systemId?: string) => void;
   onSetView: (view: "systems" | "alerts") => void;
   onToggleLayout: () => void;

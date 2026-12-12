@@ -251,12 +251,21 @@ function systemTable(
 }
 
 export function fleetListPane(state: PanelState, actions: PanelActions): VNode {
-  const { lang, isWide, currentLayout, sortedSystems: sorted, selectedSystem } = state;
+  const {
+    lang,
+    isWide,
+    isStandaloneWindow,
+    viewportWidth,
+    currentLayout,
+    sortedSystems: sorted,
+    selectedSystem,
+  } = state;
+  const cardColumns = !isWide && isStandaloneWindow ? (viewportWidth >= 680 ? 3 : 2) : 2;
   const listContent = sorted.length
     ? currentLayout === "cards"
       ? h(
           "Grid",
-          { columns: 2, gap: 8, tw: "w-full" },
+          { columns: cardColumns, gap: 8, tw: "w-full" },
           ...sorted.map((system) =>
             systemCard(system, lang, actions, selectedSystem?.id === system.id),
           ),

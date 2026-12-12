@@ -136,6 +136,10 @@ export function createBeszelStore(onConnectionReset: () => void) {
   );
   const notifyEnabled = computed(() => envRef.value.inputs.notify === true);
 
+  const openMode = computed(() => envRef.value.openMode);
+  const isStandaloneWindow = computed(
+    () => envRef.value.openMode === "window" || envRef.value.openMode === "fullscreen",
+  );
   const isWide = computed(() => (envRef.value.viewport?.width ?? 0) >= WIDE_BREAKPOINT);
   const currentLayout = computed<"cards" | "table">(
     () => layoutOverrideRef.value ?? (isWide.value ? "table" : "cards"),
@@ -208,6 +212,8 @@ export function createBeszelStore(onConnectionReset: () => void) {
   const panelState = computed<PanelState>(() => ({
     lang: lang.value,
     screen: screen.value,
+    openMode: openMode.value,
+    isStandaloneWindow: isStandaloneWindow.value,
     viewportWidth: envRef.value.viewport?.width ?? 0,
     viewportHeight: envRef.value.viewport?.height ?? 0,
     isWide: isWide.value,
@@ -241,6 +247,7 @@ export function createBeszelStore(onConnectionReset: () => void) {
     expandedInboxKey: expandedInboxKeyRef.value,
     inboxBusy: inboxBusyRef.value,
     canInboxRemove: capsRef.value.inboxRemove,
+    canOpenSettings: capsRef.value.settingsOpen,
   }));
 
   const surfaceData = computed<SurfaceData>(() => ({
@@ -407,6 +414,7 @@ export function createBeszelStore(onConnectionReset: () => void) {
     const prev = envRef.value;
     if (
       !sameValue(prev.inputs, env.inputs) ||
+      prev.openMode !== env.openMode ||
       prev.viewport?.width !== env.viewport?.width ||
       prev.viewport?.height !== env.viewport?.height
     ) {

@@ -66,6 +66,9 @@ declare const $metrix: {
   readonly notch?: {
     setState(state: "expanded" | "collapsed", options?: { durationMs?: number }): Promise<string>;
   };
+  readonly settings?: {
+    open(options?: { section?: "inputs" | "privacy" | "presentation" | "inbox" }): Promise<void>;
+  };
   readonly inbox?: {
     boxes(): Promise<MetrixInboxSummary[]>;
     list(
