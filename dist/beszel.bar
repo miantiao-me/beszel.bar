@@ -1,4 +1,4 @@
-<bar protocol-version="0" min-app-version="0.4.1" id="beszel" title="Beszel" version="0.3.0" description="Monitor your self-hosted Beszel servers, containers, and alerts." icon="tabler:server" category="monitor" refresh="1m" material="solid" open-mode="flyout" window-style="standard" widget="true" notch="true" keep-alive="true" pause-on-battery="true" homepage="https://github.com/miantiao-me/beszel.bar" license="Apache-2.0">
+<bar protocol-version="0" min-app-version="0.4.1" id="beszel" title="Beszel" version="0.4.0" description="Monitor your self-hosted Beszel servers, containers, and alerts." icon="tabler:server" category="monitor" refresh="1m" material="solid" open-mode="flyout" window-style="standard" widget="true" notch="true" keep-alive="true" pause-on-battery="true" homepage="https://github.com/miantiao-me/beszel.bar" license="Apache-2.0">
   <locale lang="zh-Hans" title="Beszel" description="监控自建 Beszel 主机、容器与告警。" />
   <permissions>
     <network origin="{{ inputs.server }}" from-url="true" allow-http="true" />
