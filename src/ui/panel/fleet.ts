@@ -1,5 +1,5 @@
 import { formatRate, statusTone, statusWord, uptime } from "../../beszel/format.ts";
-import { systemBandwidthBytes, systemLoad } from "../../beszel/metrics.ts";
+import { peakUsage, systemBandwidthBytes, systemLoad } from "../../beszel/metrics.ts";
 import type { SortKey, SystemRecord } from "../../beszel/types.ts";
 import { t, type Lang } from "../../host/bridge.ts";
 import { clock, h, Icon, T, type VNode } from "../kit.ts";
@@ -16,6 +16,7 @@ import {
   slimBar,
   statusDot,
   toneColorHex,
+  toneTextHex,
 } from "../theme.ts";
 import type { PanelActions, PanelState } from "./types.ts";
 
@@ -26,7 +27,7 @@ function fleetKpiStrip(state: PanelState): VNode {
       "Column",
       { tw: "grow basis-0 min-w-0 gap-1 px-3 py-2.5" },
       T(label, { tw: "font-mono text-[11px] text-textMuted truncate" }),
-      T(value, { tw: `font-mono text-[18px] font-bold truncate ${ink}`, tooltip: value }),
+      T(value, { tw: `font-mono text-[18px] font-bold truncate ${ink}` }),
     );
   const rule = () => h("Box", { width: 1, fillHeight: true, background: "border" });
   return h(
@@ -123,7 +124,8 @@ function searchBar(state: PanelState, actions: PanelActions): VNode | null {
   );
 }
 
-function cardMetricCell(label: string, value: number): VNode {
+function cardMetricCell(label: string, value: number | undefined): VNode {
+  const valid = typeof value === "number" && Number.isFinite(value);
   return h(
     "Column",
     { tw: "flex-1 min-w-0 gap-1" },
@@ -132,11 +134,11 @@ function cardMetricCell(label: string, value: number): VNode {
       { tw: "items-center gap-1" },
       T(label, { tw: "text-[9.5px] font-medium text-textMuted shrink-0" }),
       h("Spacer"),
-      T(`${Math.round(value)}%`, {
-        tw: `text-[11px] font-semibold font-mono ${metricTextClass(value)}`,
+      T(valid ? `${Math.round(value)}%` : "—", {
+        tw: `text-[11px] font-semibold font-mono ${metricTextClass(valid ? value : 0, valid)}`,
       }),
     ),
-    slimBar(value, metricHex(value, PAL.green), 3.5),
+    slimBar(valid ? value : 0, metricHex(valid ? value : 0, PAL.green), 3.5),
   );
 }
 
@@ -160,7 +162,6 @@ function systemCard(
       focusRingColor: terminalInk(),
       focusRingOffset: -2,
       label: system.name,
-      tooltip: t(lang, "查看详情", "View details"),
       onClick: () => actions.onOpenDetail(system.id),
       tw: `${cardClass("p-2.5 gap-2 min-w-0 flex-col items-start cursor-pointer hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15")} ${
         selected ? "border-[#8062c6] bg-surfaceHover" : ""
@@ -191,7 +192,7 @@ function systemCard(
             info.dt !== undefined && Number.isFinite(info.dt)
               ? T(`${Math.round(info.dt)}°C`, {
                   tw: `text-[10px] font-mono shrink-0 ${
-                    info.dt >= 85 ? "text-[#ef4444]" : "text-textMuted"
+                    info.dt >= 85 ? `text-[${toneTextHex("danger")}]` : "text-textMuted"
                   }`,
                 })
               : null,
@@ -206,7 +207,7 @@ function systemCard(
             "Column",
             { tw: "items-start gap-1 py-1.5 w-full min-w-0" },
             T(statusWord(system.status, lang), {
-              tw: `text-[11.5px] font-medium text-[${toneColorHex(tone)}]`,
+              tw: `text-[11.5px] font-medium text-[${toneTextHex(tone)}]`,
             }),
             T(system.host || info?.h || "—", { tw: "text-[10px] text-textMuted truncate" }),
           ),
@@ -265,8 +266,7 @@ function systemTable(state: PanelState, actions: PanelActions): VNode {
       const live = system.status === "up" && Boolean(info);
       const tone = statusTone(system.status);
       const bw = live ? systemBandwidthBytes(info) : null;
-      const critical =
-        system.status === "down" || (live && info && Math.max(info.cpu, info.mp, info.dp) >= 90);
+      const critical = system.status === "down" || (live && Boolean(info) && peakUsage(info) >= 90);
       return [
         h(
           "ButtonBase",
@@ -275,7 +275,6 @@ function systemTable(state: PanelState, actions: PanelActions): VNode {
             focusRingColor: terminalInk(),
             focusRingOffset: -2,
             label: system.name,
-            tooltip: `${system.name} · ${statusWord(system.status, lang)}`,
             onClick: () => actions.onOpenDetail(system.id),
             tw: `flex-row items-center gap-2 px-3 h-[32px] w-full min-w-0 cursor-pointer hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15 ${selectedSystem?.id === system.id ? "bg-[#8062c628]" : critical ? "bg-[#ef444413]" : ""}`,
           },
@@ -284,17 +283,15 @@ function systemTable(state: PanelState, actions: PanelActions): VNode {
             tw: "flex-1 min-w-0 text-[12px] font-mono font-semibold truncate",
             textColor: terminalInk(),
           }),
-          ...[info?.cpu, info?.mp, info?.dp].map((value) =>
-            T(
-              live && value !== undefined && Number.isFinite(value) ? `${Math.round(value)}%` : "—",
-              {
-                tw: `w-[54px] text-right font-mono text-[12px] font-medium shrink-0 truncate ${metricTextClass(value ?? 0, live)}`,
-              },
-            ),
-          ),
+          ...[info?.cpu, info?.mp, info?.dp].map((value) => {
+            const valid = live && value !== undefined && Number.isFinite(value);
+            return T(valid ? `${Math.round(value)}%` : "—", {
+              tw: `w-[54px] text-right font-mono text-[12px] font-medium shrink-0 truncate ${metricTextClass(valid ? value : 0, valid)}`,
+            });
+          }),
           T(live ? formatRate(bw, true) : statusWord(system.status, lang), {
             tw: "w-[76px] text-right font-mono text-[11px] shrink-0 truncate",
-            textColor: live ? "text" : toneColorHex(tone),
+            textColor: live ? "text" : toneTextHex(tone),
           }),
         ),
         hairline(),

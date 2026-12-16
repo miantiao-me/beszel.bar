@@ -1,6 +1,6 @@
 {
   "name": "beszel-bar",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "Monitor self-hosted Beszel servers, containers, and alerts in Metrix.Bar.",
   "homepage": "https://github.com/miantiao-me/beszel.bar",
@@ -13,11 +13,11 @@
     "test": "vp test"
   },
   "dependencies": {
-    "destr": "^2.0.5",
+    "destr": "2.0.5",
     "es-toolkit": "1.53.1",
     "pretty-bytes": "7.2.0",
     "ufo": "1.6.4",
-    "vue": "^3.5.46"
+    "vue": "3.5.46"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

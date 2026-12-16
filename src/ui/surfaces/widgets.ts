@@ -1,10 +1,9 @@
 import { clamp } from "es-toolkit";
 import { formatRate, levelTone, statusTone, statusWord, uptime } from "../../beszel/format.ts";
-import { sortSystems, systemBandwidthBytes } from "../../beszel/metrics.ts";
-import type { SystemRecord } from "../../beszel/types.ts";
+import { resolveWidgetSystem, sortSystems, systemBandwidthBytes } from "../../beszel/metrics.ts";
 import { t, type Lang } from "../../host/bridge.ts";
 import { SERVER_SVG } from "../icons.ts";
-import { h, type Tone, type VNode } from "../kit.ts";
+import { clock, h, type Tone, type VNode } from "../kit.ts";
 import { PAL } from "../theme.ts";
 import type { SurfaceContext } from "./types.ts";
 
@@ -77,21 +76,23 @@ function metricBarsGrid(info: { cpu: number; mp: number; dp: number }, lang: Lan
   );
 }
 
-function resolveWidgetSystem(ctx: SurfaceContext): SystemRecord | undefined {
-  const { systems, widgetSystem, selectedSystemId } = ctx;
-  const query = widgetSystem.trim();
-  if (query) {
-    const byId = systems.find((s) => s.id === query);
-    if (byId) return byId;
-    const matches = systems.filter((s) => s.name.toLowerCase() === query.toLowerCase());
-    if (matches.length === 1) return matches[0];
+function snapshotNotice(ctx: SurfaceContext): VNode | null {
+  if (ctx.errorKind && ctx.errorMessage) {
+    return wText(ctx.errorMessage, { fontSize: 10, color: "warning" });
   }
-  return (selectedSystemId && systems.find((s) => s.id === selectedSystemId)) || systems[0];
+  if (ctx.stale && ctx.updatedAt > 0) {
+    return wText(t(ctx.lang, `数据停在 ${clock(ctx.updatedAt)}`, `As of ${clock(ctx.updatedAt)}`), {
+      fontSize: 10,
+      color: "warning",
+    });
+  }
+  return null;
 }
 
 function singleSystemWidget(ctx: SurfaceContext, family: Family): VNode {
   const { lang } = ctx;
-  const system = resolveWidgetSystem(ctx);
+  const system = resolveWidgetSystem(ctx.systems, ctx.widgetSystem, ctx.selectedSystemId);
+  const notice = snapshotNotice(ctx);
   const header = wHeader(
     system?.name || "Beszel",
     system
@@ -112,6 +113,7 @@ function singleSystemWidget(ctx: SurfaceContext, family: Family): VNode {
       "Column",
       { gap: 6 },
       header,
+      notice,
       h("Divider"),
       h("Spacer"),
       wBar("CPU", info.cpu, PAL.indigo),
@@ -126,6 +128,7 @@ function singleSystemWidget(ctx: SurfaceContext, family: Family): VNode {
       "Column",
       { gap: 8 },
       header,
+      notice,
       h("Spacer"),
       bars,
       wRow(
@@ -151,6 +154,7 @@ function singleSystemWidget(ctx: SurfaceContext, family: Family): VNode {
     "Column",
     { gap: 10 },
     header,
+    notice,
     h("Divider"),
     bars,
     ctx.caps.widgetChart && (cpuPts.length > 1 || memPts.length > 1)
@@ -180,9 +184,15 @@ function singleSystemWidget(ctx: SurfaceContext, family: Family): VNode {
   );
 }
 
+function unreadInboxSummary(count: number, lang: Lang): string {
+  return t(lang, `${count} 条未读告警`, `${count} unread ${count === 1 ? "alert" : "alerts"}`);
+}
+
 function alertsWidget(ctx: SurfaceContext, family: Family): VNode {
   const { lang, systems, attentionItems: attn, inboxUnreadKeys, inboxAlerts } = ctx;
-  const total = attn.length + inboxUnreadKeys.size;
+  const unreadInboxCount = inboxUnreadKeys.size;
+  const total = attn.length + unreadInboxCount;
+  const notice = snapshotNotice(ctx);
   const header = wHeader(
     "Beszel",
     family === "small" || !total
@@ -197,7 +207,10 @@ function alertsWidget(ctx: SurfaceContext, family: Family): VNode {
     return wNote(
       header,
       t(lang, "全部正常", "All clear"),
-      t(lang, `${systems.length} 台主机运行平稳`, `${systems.length} servers healthy`),
+      notice
+        ? ctx.errorMessage ||
+            t(lang, `数据停在 ${clock(ctx.updatedAt)}`, `As of ${clock(ctx.updatedAt)}`)
+        : t(lang, `${systems.length} 台主机运行平稳`, `${systems.length} servers healthy`),
     );
   }
   if (family === "small") {
@@ -205,30 +218,38 @@ function alertsWidget(ctx: SurfaceContext, family: Family): VNode {
       "Column",
       { gap: 4 },
       header,
+      notice,
       h("Spacer"),
       wText(String(total), { fontSize: 30, fontWeight: 700, color: "error" }),
-      wText(attn[0]?.title || inboxAlerts[0]?.title || "", {
+      // Never expose raw Inbox titles on persistent desktop widgets.
+      wText(attn[0]?.title || unreadInboxSummary(unreadInboxCount, lang), {
         fontSize: 11,
         color: "secondary",
         maxLines: 2,
       }),
     );
   }
+  const hasCriticalInbox = inboxAlerts.some(
+    (a) => inboxUnreadKeys.has(a.key) && a.severity === "critical",
+  );
   const combined = [
     ...attn.map((i) => ({ title: i.title, sub: i.detail, critical: i.severity === "critical" })),
-    ...inboxAlerts
-      .filter((a) => inboxUnreadKeys.has(a.key))
-      .map((a) => ({
-        title: a.title,
-        sub: a.systemName || a.source,
-        critical: a.severity === "critical",
-      })),
+    ...(unreadInboxCount > 0
+      ? [
+          {
+            title: unreadInboxSummary(unreadInboxCount, lang),
+            sub: t(lang, "收件箱", "Inbox"),
+            critical: hasCriticalInbox,
+          },
+        ]
+      : []),
   ].slice(0, family === "medium" ? 3 : 6);
 
   return h(
     "Column",
     { gap: 8 },
     header,
+    notice,
     ...combined.flatMap((item) => [
       h("Divider"),
       wRow(
@@ -246,12 +267,14 @@ function alertsWidget(ctx: SurfaceContext, family: Family): VNode {
 
 function overviewWidget(ctx: SurfaceContext, family: Family): VNode {
   const { lang, systems, fleetSummary: summary } = ctx;
+  const windows = $metrix.platform === "windows";
   const color = wColor(ctx.verdictTone);
+  const showHeaderVerdict =
+    family !== "small" && systems.length > 0 && !(family === "large" && color === "success");
+  const showInlineVerdict = windows && showHeaderVerdict && color !== "success";
   const header = wHeader(
     "Beszel",
-    family === "small" || !systems.length || (family === "large" && color === "success")
-      ? null
-      : wText(ctx.verdictText, { fontSize: 11, fontWeight: 600, color }),
+    showHeaderVerdict ? wText(ctx.verdictText, { fontSize: 11, fontWeight: 600, color }) : null,
   );
   if (!ctx.configured) {
     return wNote(
@@ -291,7 +314,7 @@ function overviewWidget(ctx: SurfaceContext, family: Family): VNode {
   const large = family === "large";
   const hosts = sortSystems(systems, "severity", true).slice(
     0,
-    large ? 5 : $metrix.platform === "windows" ? 3 : 4,
+    large ? 5 : windows ? (showInlineVerdict ? 2 : 3) : 4,
   );
   const col = (value: string, ink: WidgetColor = "secondary", wide = false) =>
     h(
@@ -309,6 +332,7 @@ function overviewWidget(ctx: SurfaceContext, family: Family): VNode {
     "Column",
     { gap: large ? 6 : 4 },
     header,
+    showInlineVerdict ? wText(ctx.verdictText, { fontSize: 11, fontWeight: 600, color }) : null,
     h("Divider"),
     large
       ? h(

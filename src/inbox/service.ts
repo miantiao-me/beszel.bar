@@ -1,6 +1,6 @@
 import { delay } from "es-toolkit";
-import { errorText, logHost, t, toastHost, type Capabilities, type Lang } from "../host/bridge.ts";
 import type { SystemRecord } from "../beszel/types.ts";
+import { errorText, logHost, t, toastHost, type Capabilities, type Lang } from "../host/bridge.ts";
 import {
   classifyInboxSeverity,
   matchSystemForText,

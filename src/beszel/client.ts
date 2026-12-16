@@ -1,4 +1,4 @@
-import { joinURL, parseURL, withQuery, type QueryObject } from "ufo";
+import { joinURL, withQuery, type QueryObject } from "ufo";
 import { errorText } from "../host/bridge.ts";
 import type { ErrorKind } from "./types.ts";
 
@@ -26,9 +26,36 @@ export function classifyApiError(error: unknown): {
 
 export function originOf(value: string): string {
   const text = value.trim();
-  // ufo's withHttp rewrites https and mistakes "host:port" for a scheme.
-  const url = parseURL(/^https?:\/\//i.test(text) ? text : `http://${text}`);
-  return `${url.protocol}//${url.host}`;
+  if (!text || /^(?:javascript|data|file|vbscript|blob|mailto):/i.test(text)) return "";
+  const hasProtocol = /^[a-z][a-z\d+\-.]*:\/\//i.test(text);
+  let parsed: URL;
+  try {
+    parsed = new URL(hasProtocol ? text : `http://${text}`);
+  } catch {
+    return "";
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+  if (!parsed.hostname || parsed.username || parsed.password) return "";
+  return parsed.origin;
+}
+
+function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Aborted"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error("Aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 /** Single-pass timed JSON fetch that cancels unread/error bodies immediately to free host fetch slots. */
@@ -75,22 +102,28 @@ export interface BeszelCredentials {
 export function createBeszelClient(getCredentials: () => BeszelCredentials) {
   let auth: AuthState = { status: "idle" };
   let sessionGen = 0;
+  let sessionAbort = new AbortController();
 
   function reset(): void {
     sessionGen++;
     auth = { status: "idle" };
+    sessionAbort.abort();
+    sessionAbort = new AbortController();
   }
 
   function ensureToken(signal?: AbortSignal): Promise<string> {
+    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error("Aborted"));
     if (auth.status === "ready" && Date.now() < auth.expiresAt) {
       return Promise.resolve(auth.token);
     }
     if (auth.status === "authenticating") {
-      return auth.promise;
+      return awaitWithSignal(auth.promise, signal);
     }
 
     const gen = sessionGen;
+    const authSignal = sessionAbort.signal;
     const { baseUrl, email, password } = getCredentials();
+    // Shared login runs on its own timeout + sessionAbort so one caller aborting cannot poison peers.
     const promise = (async () => {
       const res = await fetchJson<{ token?: string }>(
         joinURL(baseUrl, "/api/collections/users/auth-with-password"),
@@ -98,7 +131,7 @@ export function createBeszelClient(getCredentials: () => BeszelCredentials) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ identity: email, password }),
-          signal,
+          signal: authSignal,
         },
       );
       if (res.status === 400 || res.status === 401) throw new ApiError("auth", "");
@@ -114,27 +147,44 @@ export function createBeszelClient(getCredentials: () => BeszelCredentials) {
       }
       throw err;
     });
+    // Prevent unhandled rejection when all callers abort before the shared login rejects.
+    void promise.catch(() => {});
 
     auth = { status: "authenticating", promise, gen };
-    return promise;
+    return awaitWithSignal(promise, signal);
   }
 
   async function get<T>(path: string, query?: QueryObject, signal?: AbortSignal): Promise<T> {
     const { baseUrl } = getCredentials();
     const url = query ? withQuery(joinURL(baseUrl, path), query) : joinURL(baseUrl, path);
+    const sessionSignal = sessionAbort.signal;
+    const reqController = new AbortController();
+    const onAbort = () =>
+      reqController.abort(signal?.aborted ? signal.reason : sessionSignal.reason);
+    sessionSignal.addEventListener("abort", onAbort, { once: true });
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (sessionSignal.aborted || signal?.aborted) onAbort();
 
-    const send = (token: string) =>
-      fetchJson<T>(url, { headers: { Authorization: `Bearer ${token}` }, signal });
+    try {
+      const send = (token: string) =>
+        fetchJson<T>(url, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: reqController.signal,
+        });
 
-    let token = await ensureToken(signal);
-    let res = await send(token);
-    if (res.status === 401) {
-      if (auth.status === "ready" && auth.token === token) auth = { status: "idle" };
-      token = await ensureToken(signal);
-      res = await send(token);
+      let token = await ensureToken(reqController.signal);
+      let res = await send(token);
+      if (res.status === 401) {
+        if (auth.status === "ready" && auth.token === token) auth = { status: "idle" };
+        token = await ensureToken(reqController.signal);
+        res = await send(token);
+      }
+      if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`);
+      return res.data as T;
+    } finally {
+      sessionSignal.removeEventListener("abort", onAbort);
+      signal?.removeEventListener("abort", onAbort);
     }
-    if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`);
-    return res.data as T;
   }
 
   function optionalGet<T>(

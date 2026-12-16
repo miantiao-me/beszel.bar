@@ -1,13 +1,21 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vite-plus/test";
-import { createBeszelClient } from "../src/beszel/client.ts";
+import { createBeszelClient, originOf } from "../src/beszel/client.ts";
 import { createDetailLoader } from "../src/beszel/detail-loader.ts";
-import { formatGb, formatMemoryMb, formatRate, formatShortRate } from "../src/beszel/format.ts";
-import { buildAttention } from "../src/beszel/metrics.ts";
-import type { Detail } from "../src/beszel/types.ts";
-import { detectAlertTransitions } from "../src/domain/alerts.ts";
+import {
+  buildSystemSummaryText,
+  formatGb,
+  formatMemoryMb,
+  formatRate,
+  formatShortRate,
+} from "../src/beszel/format.ts";
+import { buildAttention, sortSystems, summarizeFleet } from "../src/beszel/metrics.ts";
+import type { Detail, SystemRecord } from "../src/beszel/types.ts";
+import { createAlertMonitor, detectAlertTransitions } from "../src/domain/alerts.ts";
 import { parseInboxContent } from "../src/inbox/parser.ts";
 import { createBeszelStore } from "../src/store.ts";
+import { buildTray } from "../src/ui/surfaces/tray.ts";
+import type { SurfaceContext } from "../src/ui/surfaces/types.ts";
 import { host, requestURL, type FetchInput } from "./helpers.ts";
 
 test("BeszelClient deduplicates concurrent logins with single-flight auth and re-auths on 401", async () => {
@@ -184,4 +192,194 @@ test("store watchInvalidation fires synchronously without depending on Vue async
   assert.equal(ticks, 1, "状态变更必须同步通知宿主 invalidate，避免被异步微任务中断卡死");
   store.searchQueryRef.value = "web";
   assert.equal(ticks, 2);
+});
+
+test("single-flight login is not aborted when one caller cancels, and originOf validates URLs strictly", async () => {
+  assert.equal(originOf("https://beszel.example.com/path"), "https://beszel.example.com");
+  assert.equal(originOf("10.0.0.2:8090"), "http://10.0.0.2:8090");
+  assert.equal(originOf("ftp://beszel.example.com"), "");
+  assert.equal(originOf("javascript:alert(1)"), "");
+  assert.equal(originOf("https://user:pass@beszel.example.com"), "");
+  assert.equal(originOf("not a valid url"), "");
+
+  let authCalls = 0;
+  let releaseAuth!: (res: Response) => void;
+  const authStarted = new Promise<void>((resolve) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url: FetchInput) => {
+      const path = requestURL(url);
+      if (path.includes("auth-with-password")) {
+        authCalls++;
+        resolve();
+        return new Promise<Response>((res) => {
+          releaseAuth = res;
+        });
+      }
+      return Response.json({ ok: true });
+    });
+  });
+
+  const client = createBeszelClient(() => ({
+    baseUrl: "https://beszel.example",
+    email: "ops@example.com",
+    password: "secret",
+  }));
+  const abortA = new AbortController();
+  const abortB = new AbortController();
+
+  const reqA = client.get<{ ok: boolean }>("/api/a", undefined, abortA.signal);
+  const reqB = client.get<{ ok: boolean }>("/api/b", undefined, abortB.signal);
+  await authStarted;
+  abortA.abort(new Error("caller-a-cancelled"));
+  await assert.rejects(reqA, /caller-a-cancelled/);
+
+  releaseAuth(Response.json({ token: "shared-token" }));
+  const resB = await reqB;
+  assert.equal(resB.ok, true);
+  assert.equal(authCalls, 1);
+});
+
+test("missing or NaN metrics never produce NaN in sorting, summary, or text output, and low-bandwidth tray spark keeps non-zero ratios", () => {
+  const systems: SystemRecord[] = [
+    {
+      id: "s1",
+      name: "broken",
+      status: "up",
+      info: { cpu: Number.NaN, mp: undefined as unknown as number, dp: Number.NaN },
+    },
+    { id: "s2", name: "healthy", status: "up", info: { cpu: 40, mp: 50, dp: 20 } },
+  ];
+  const sorted = sortSystems(systems, "severity", true);
+  assert.equal(sorted.length, 2);
+  const summary = summarizeFleet(systems);
+  assert.equal(Number.isFinite(summary.avgCpu), true);
+  assert.equal(Number.isFinite(summary.avgMem), true);
+  assert.doesNotMatch(buildSystemSummaryText(systems[0]!, null, "en"), /NaN/);
+
+  const ctx = {
+    lang: "en",
+    configured: true,
+    refreshing: false,
+    serverUrl: "https://beszel.example",
+    systems,
+    fleetSummary: summary,
+    attentionItems: [],
+    fleetHistory: [
+      { ts: 1, avgCpu: 10, bandwidthBytes: 120 },
+      { ts: 2, avgCpu: 20, bandwidthBytes: 380 },
+      { ts: 3, avgCpu: 15, bandwidthBytes: 210 },
+    ],
+    inboxAlerts: [],
+    inboxUnreadKeys: new Set<string>(),
+    updatedAt: Date.now(),
+    stale: false,
+    errorKind: "",
+    errorMessage: "",
+    verdictText: "All 2 up",
+    verdictTone: "success",
+    trayFormat: "rate_spark",
+    notchMetric: "online",
+    activeNotchActivity: null,
+    widgetMode: "overview",
+    widgetSystem: "",
+    selectedSystemId: null,
+    detail: null,
+    caps: {
+      trayContent: true,
+      trayContentIcon: false,
+      notch: false,
+      notchActivity: false,
+      widgetChart: false,
+    },
+    onRefresh: () => {},
+    onOpenBeszel: () => {},
+    onOpenSystem: () => {},
+  } satisfies SurfaceContext;
+  const tray = buildTray(ctx);
+  const content = tray.content as {
+    children?: { type?: string; props?: Record<string, unknown> }[];
+  };
+  const chart = content.children?.find((c) => c.type === "Chart");
+  assert.ok(chart);
+  const pts = (chart.props!.series as { points: { y: number }[] }[])[0]!.points;
+  assert.deepEqual(
+    pts.map((p) => p.y),
+    [120, 380, 210],
+  );
+});
+
+test("Linux suppresses notch activity and inbox notifications never expose raw alert titles", () => {
+  host();
+  const expanded: number[] = [];
+  const sentBodies: string[] = [];
+  const activities: unknown[] = [];
+  Object.assign($metrix, {
+    platform: "linux",
+    notch: {
+      setState: async (_state: string, opts?: { durationMs?: number }) => {
+        expanded.push(opts?.durationMs ?? 0);
+        return "ok";
+      },
+    },
+  });
+  Object.assign(globalThis, {
+    Notification: class {
+      onclick: (() => void) | null = null;
+      constructor(_title: string, opts?: { body?: string }) {
+        sentBodies.push(opts?.body ?? "");
+      }
+    },
+  });
+
+  const monitor = createAlertMonitor({
+    canNotchActivity: () => true,
+    canNotchSetState: () => true,
+    setNotchActivity: (activity) => activities.push(activity),
+    onNotificationClick: () => {},
+  });
+  monitor.processInboxAlert(
+    {
+      key: "b:1",
+      inboxId: "b",
+      seq: 1,
+      source: "webhook",
+      title: "SECRET-DB-CREDENTIAL-ALERT",
+      body: "sensitive payload",
+      sender: "beszel",
+      receivedAt: 1000,
+      severity: "critical",
+      loaded: true,
+    },
+    true,
+    "en",
+  );
+  assert.deepEqual(activities, []);
+  assert.deepEqual(expanded, []);
+  assert.equal(sentBodies.length, 1);
+  assert.doesNotMatch(sentBodies[0]!, /SECRET-DB-CREDENTIAL-ALERT/);
+});
+
+test("ghostIconButton dims disabled state without hover/active and respects prefers-reduced-motion", async () => {
+  host();
+  vi.resetModules();
+  vi.stubGlobal("matchMedia", (q: string) => ({
+    matches: q.includes("prefers-reduced-motion"),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  try {
+    const { ghostIconButton } = await import("../src/ui/theme.ts");
+    const btn = ghostIconButton("refresh", () => {}, {
+      key: "r",
+      tooltip: "Refresh",
+      disabled: true,
+      spinning: true,
+    });
+    const tw = String(btn.props?.tw ?? "");
+    assert.match(tw, /\bopacity-45\b/);
+    assert.doesNotMatch(tw, /hover:|active:/);
+    const icon = (btn.children as { props?: Record<string, unknown> }[])[0];
+    assert.equal(icon?.props?.keyframes, undefined);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

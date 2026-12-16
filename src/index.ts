@@ -2,8 +2,8 @@ import { computed } from "vue";
 import { classifyApiError, createBeszelClient } from "./beszel/client.ts";
 import { createDetailLoader } from "./beszel/detail-loader.ts";
 import { buildSystemSummaryText } from "./beszel/format.ts";
-import { sortSystems, summarizeFleet } from "./beszel/metrics.ts";
-import type { AlertRecord, SystemRecord } from "./beszel/types.ts";
+import { resolveWidgetSystem, sortSystems, summarizeFleet } from "./beszel/metrics.ts";
+import { PERIODS, type AlertRecord, type StatsPoint, type SystemRecord } from "./beszel/types.ts";
 import { createAlertMonitor } from "./domain/alerts.ts";
 import {
   copyToClipboard,
@@ -22,17 +22,27 @@ import { buildNotch } from "./ui/surfaces/notch.ts";
 import { buildTray } from "./ui/surfaces/tray.ts";
 import type { SurfaceContext, View } from "./ui/surfaces/types.ts";
 import { buildWidgets } from "./ui/surfaces/widgets.ts";
+import { bindAppearance, unbindAppearance } from "./ui/theme.ts";
 
 const FLEET_HISTORY_LIMIT = 48;
 
 let refreshVersion = 0;
+let widgetStatsVersion = 0;
+let widgetStatsAbort: AbortController | null = null;
 let networkOnline = true;
 let capsProbed = false;
 let copyTimer: ReturnType<typeof setTimeout> | null = null;
 let reactiveWired = false;
 
+function cancelWidgetHistory(): void {
+  widgetStatsVersion++;
+  widgetStatsAbort?.abort();
+  widgetStatsAbort = null;
+}
+
 const store = createBeszelStore(() => {
   refreshVersion++;
+  cancelWidgetHistory();
   capsProbed = false;
   client.reset();
   detailLoader.clear();
@@ -117,6 +127,60 @@ function handleNotificationTag(tag: string): void {
   }
 }
 
+async function loadWidgetHistory(systemId: string): Promise<void> {
+  cancelWidgetHistory();
+  const controller = new AbortController();
+  widgetStatsAbort = controller;
+  const run = widgetStatsVersion;
+  const conn = store.connectionKey.value;
+  const cfg = PERIODS["1h"];
+  const from = new Date(Date.now() - cfg.ms).toISOString().slice(0, 19).replace("T", " ");
+  const baseFilter = `system="${systemId}" && created > "${from}"`;
+  const statsQuery = {
+    perPage: cfg.perPage,
+    skipTotal: 1,
+    sort: "created",
+    fields: "created,stats",
+    filter: `${baseFilter} && type="${cfg.type}"`,
+  };
+  try {
+    let items =
+      (
+        await client.get<{ items: StatsPoint[] }>(
+          "/api/collections/system_stats/records",
+          statsQuery,
+          controller.signal,
+        )
+      ).items ?? [];
+    if (items.length === 0 && run === widgetStatsVersion && conn === store.connectionKey.value) {
+      items =
+        (
+          await client.get<{ items: StatsPoint[] }>(
+            "/api/collections/system_stats/records",
+            { ...statsQuery, filter: baseFilter },
+            controller.signal,
+          )
+        ).items ?? [];
+    }
+    if (run !== widgetStatsVersion || conn !== store.connectionKey.value) return;
+    store.widgetDetailRef.value = {
+      id: systemId,
+      period: "1h",
+      points: items,
+      details: null,
+      containers: [],
+      services: [],
+      smartDevices: [],
+      error: "",
+      loadedAt: Date.now(),
+    };
+  } catch {
+    // Widget chart history is best-effort and never blocks primary metrics.
+  } finally {
+    if (widgetStatsAbort === controller) widgetStatsAbort = null;
+  }
+}
+
 async function refresh(): Promise<void> {
   if (store.refreshingRef.value) return;
   const run = ++refreshVersion;
@@ -167,13 +231,18 @@ async function refresh(): Promise<void> {
 
     const demand = store.syncOutputs();
     const activeDetailId = store.detailIdRef.value;
-    const needsDetail =
-      activeDetailId &&
-      (!demand.known ||
-        demand.panel ||
-        (store.widgetMode.value === "system" && demand.widget.families.length > 0));
-    if (needsDetail && activeDetailId) {
+    const panelNeedsDetail = Boolean(activeDetailId && (!demand.known || demand.panel));
+    const widgetNeedsSystem =
+      store.widgetMode.value === "system" && (!demand.known || demand.widget.families.length > 0);
+    const widgetTarget = widgetNeedsSystem
+      ? resolveWidgetSystem(nextSystems, store.widgetSystem.value, activeDetailId)
+      : undefined;
+
+    if (activeDetailId && (panelNeedsDetail || widgetTarget?.id === activeDetailId)) {
       void detailLoader.load(activeDetailId, store.historyPeriodRef.value, { silent: true });
+    }
+    if (widgetTarget && widgetTarget.status === "up" && widgetTarget.id !== activeDetailId) {
+      void loadWidgetHistory(widgetTarget.id);
     }
     if ($metrix.inbox && inbox.isStale(60_000)) void inbox.refresh();
   } catch (error) {
@@ -289,7 +358,7 @@ export function render(env: Env): View {
   if (!demand.known || demand.tray) view.tray = trayView.value;
   const widgets = widgetViews.value;
   if (widgets) view.widget = widgets;
-  if (demand.notch) {
+  if ($metrix.platform !== "linux" && demand.notch) {
     const notch = notchView.value;
     if (notch) view.notch = notch;
   }
@@ -300,9 +369,28 @@ export async function event(
   name: string,
   payload?: { type?: string; online?: boolean; tag?: string; id?: string; inboxIds?: string[] },
 ): Promise<void> {
-  if (name === "lifecycle" && payload?.type === "start") await initLanguage();
+  if (name === "lifecycle" && payload?.type === "stop") {
+    if (copyTimer) {
+      clearTimeout(copyTimer);
+      copyTimer = null;
+    }
+    refreshVersion++;
+    cancelWidgetHistory();
+    client.reset();
+    detailLoader.cancel();
+    inbox.reset();
+    unbindAppearance();
+    store.stopScope();
+    reactiveWired = false;
+    return;
+  }
+  if (name === "lifecycle" && payload?.type === "start") {
+    bindAppearance();
+    await initLanguage();
+  }
   connectReactiveOutputs();
   if (name === "lifecycle" && payload?.type === "expand") {
+    await initLanguage();
     if (Date.now() - store.updatedAtRef.value > Math.max(20_000, store.refreshIntervalMs.value)) {
       void refresh();
     }

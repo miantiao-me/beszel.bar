@@ -1,6 +1,6 @@
 import type { SortKey } from "../../beszel/types.ts";
 import { t } from "../../host/bridge.ts";
-import { clock, h, Icon, T, type VNode } from "../kit.ts";
+import { clock, clockWithSeconds, h, Icon, T, type VNode } from "../kit.ts";
 import { ghostIconButton, terminalInk, terminalBar, hairline } from "../theme.ts";
 import type { PanelActions, PanelState } from "./types.ts";
 
@@ -65,9 +65,7 @@ export function topHeader(
         ? t(lang, "连接中", "Syncing")
         : "";
 
-  const stamp = state.updatedAt
-    ? new Date(state.updatedAt).toLocaleTimeString("zh-CN", { hour12: false })
-    : "";
+  const stamp = state.updatedAt ? clockWithSeconds(state.updatedAt) : "";
   const openButton =
     state.configured && state.serverUrl
       ? ghostIconButton("external", () => actions.onOpenBeszel(), {

@@ -31,6 +31,7 @@ export interface SurfaceContext {
   fleetHistory: FleetSample[];
   inboxAlerts: InboxAlert[];
   inboxUnreadKeys: ReadonlySet<string>;
+  updatedAt: number;
   stale: boolean;
   errorKind: ErrorKind;
   errorMessage: string;

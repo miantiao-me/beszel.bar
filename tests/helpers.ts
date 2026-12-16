@@ -1,6 +1,6 @@
-import type { VNode } from "vue";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { VNode } from "vue";
 
 export function nodes(tree: unknown): VNode[] {
   if (!tree || typeof tree !== "object") return [];

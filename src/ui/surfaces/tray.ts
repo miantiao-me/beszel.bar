@@ -37,7 +37,9 @@ function buildTrayContent(ctx: SurfaceContext, fallbackTitle: string): VNode | u
   const isCpu = trayFormat === "cpu_spark";
   const pts = fleetHistory.slice(-24).map((sample, idx) => ({
     x: idx,
-    y: isCpu ? Math.round(sample.avgCpu) : Math.round(sample.bandwidthBytes / 1024),
+    y: isCpu
+      ? Math.round(Number.isFinite(sample.avgCpu) ? sample.avgCpu : 0)
+      : Math.round(Number.isFinite(sample.bandwidthBytes) ? Math.max(0, sample.bandwidthBytes) : 0),
   }));
   const icon = ctx.caps.trayContentIcon
     ? h("Icon", { svg: SERVER_SVG, width: 15, height: 15, fontSize: 15 })

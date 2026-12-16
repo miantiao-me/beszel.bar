@@ -20,4 +20,4 @@ pnpm build
 - Set `homepage` in both `manifest.ts` (rendered into `dist/beszel.bar`) and `package.json` to `https://github.com/miantiao-me/beszel.bar`, and keep the GitHub repository Website URL set to `https://metrix.bar`.
 - For README preview screenshots in `docs/`, prioritize supported visible UI surfaces (panel, notch, large widget, and other visible UI such as `tray.content`), ordered by rendered area (`width × height`) descending. Render 2x lossless WebP images from isolated mock fixtures in both English and Simplified Chinese, using `<picture>` light/dark sources for theme-aware surfaces and a single dark image for `notch`.
 - Keep the dashboard ID, settings keys, and stored data compatible with existing installs. See [DESIGN.md](DESIGN.md) for expected behavior.
-- License project code under Apache-2.0 and retain third-party notices.
+- License project code under Apache-2.0.

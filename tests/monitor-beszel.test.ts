@@ -775,3 +775,146 @@ test("opens connection settings and keeps retry disabled until authentication re
   assert.equal(attempts, 1);
   assert.match(text(dashboard.render(env).panel), /No servers yet/);
 });
+
+test("hides notch on Linux, keeps Inbox titles off widgets, preserves Windows wide-small verdict, fetches widgetSystem history, guards NaN, and keeps tooltips clean", async () => {
+  const statsRequests: string[] = [];
+  Object.assign($metrix, {
+    platform: "linux",
+    secret: () => "fixture",
+    subscription: () => "plus",
+    outputs: () => ({
+      tray: true,
+      panel: true,
+      notch: "expanded",
+      widget: { known: true, families: ["small", "medium", "large"] },
+    }),
+    caniuse: async () => true,
+    system: async () => "zh_CN",
+    inbox: {
+      boxes: async () => [
+        {
+          id: "priv",
+          name: "Private",
+          address: "priv@agili-inbox.com",
+          paused: false,
+          message_count: 1,
+          last_received_at: Math.floor(Date.now() / 1000),
+        },
+      ],
+      list: async () => [
+        {
+          seq: 1,
+          inbox_id: "priv",
+          source: "webhook",
+          received_at: Math.floor(Date.now() / 1000) - 5,
+          size: 80,
+          subject: "TOP-SECRET-INBOX-SUBJECT",
+          sender: "beszel",
+        },
+      ],
+      read: async () => new Uint8Array(),
+      message: async () => ({
+        subject: "TOP-SECRET-INBOX-SUBJECT",
+        from: [],
+        to: [],
+        cc: [],
+        text: "secret body",
+        attachments: [],
+      }),
+      remove: async () => {},
+    },
+  });
+
+  globalThis.fetch = async (url) => {
+    const path = requestURL(url);
+    if (path.includes("auth-with-password")) return Response.json({ token: "tok-reg" });
+    if (path.includes("alerts")) return Response.json({ items: [] });
+    if (path.includes("system_stats")) {
+      statsRequests.push(path);
+      return Response.json({
+        items: [
+          { created: new Date(Date.now() - 120_000).toISOString(), stats: { cpu: 22, mp: 35 } },
+          { created: new Date(Date.now() - 60_000).toISOString(), stats: { cpu: 31, mp: 42 } },
+        ],
+      });
+    }
+    if (path.includes("system_details")) return new Response(null, { status: 404 });
+    if (path.includes("containers") || path.includes("systemd") || path.includes("smart")) {
+      return Response.json({ items: [] });
+    }
+    return Response.json({
+      items: [
+        { id: "a", name: "alpha", status: "down" },
+        { id: "b", name: "beta", status: "up", info: { cpu: 31, mp: 42, dp: 18 } },
+        {
+          id: "c",
+          name: "nan-host",
+          status: "up",
+          info: { cpu: Number.NaN, mp: undefined, dp: Number.NaN },
+        },
+      ],
+    });
+  };
+
+  // expand syncs underscore locale (zh_CN) and tolerates failing host locale checks.
+  await dashboard.event("lifecycle", { type: "expand" });
+  const envAlerts = {
+    inputs: { lang: "auto", server: "https://reg-beszel.invalid", widgetMode: "alerts" },
+  };
+  await dashboard.scheduled(envAlerts);
+  await settled();
+  await settled();
+
+  // Linux hides notch completely.
+  const linuxView = dashboard.render(envAlerts);
+  assert.equal(linuxView.notch, undefined);
+
+  // Persistent widgets never leak raw Inbox titles.
+  for (const family of ["small", "medium", "large"] as const) {
+    const widgetText = text(linuxView.widget?.[family]);
+    assert.doesNotMatch(widgetText, /TOP-SECRET-INBOX-SUBJECT/);
+  }
+  assert.match(text(linuxView.widget?.large), /1 条未读告警/);
+
+  // NaN metrics never render as "NaN" across panel views (table and cards).
+  assert.doesNotMatch(JSON.stringify(linuxView.panel), /\bNaN\b/);
+  const panelTips = nodes(linuxView.panel)
+    .filter((node) => typeof node.props?.tooltip === "string")
+    .map((node) => node.props!.tooltip as string);
+  assert.ok(!panelTips.some((tip) => tip.includes("alpha") || tip.includes("beta")));
+  assert.ok(!panelTips.some((tip) => tip === "View details" || tip === "查看详情"));
+  assert.ok(!panelTips.some((tip) => tip === "2 / 3"));
+
+  // Windows wide small widget preserves offline verdictText instead of dropping it.
+  Object.assign($metrix, { platform: "windows" });
+  const winOverview = dashboard.render({
+    inputs: { lang: "en", server: "https://reg-beszel.invalid", widgetMode: "overview" },
+  });
+  assert.match(text(winOverview.widget?.small), /alpha down/);
+
+  // Single-server widget fetches history independently for widgetSystem ("b") even when another system ("a") is opened.
+  Object.assign($metrix, { platform: "darwin" });
+  const sysEnv = {
+    inputs: {
+      lang: "en",
+      server: "https://reg-beszel.invalid",
+      widgetMode: "system",
+      widgetSystem: "b",
+    },
+  };
+  click(nodes(dashboard.render(sysEnv).panel).find((n) => n.props?.key === "system-a")!);
+  await settled();
+  statsRequests.length = 0;
+  await dashboard.scheduled(sysEnv);
+  await settled();
+  await settled();
+  assert.ok(
+    statsRequests.some((u) => decodeURIComponent(u).includes('system="b"')),
+    "定时刷新应为独立的 widgetSystem 拉取历史数据",
+  );
+  const largeWidget = dashboard.render(sysEnv).widget?.large;
+  assert.ok(
+    nodes(largeWidget).some((node) => node.type === "Chart"),
+    "单机大卡应渲染独立 widgetSystem 的历史折线图",
+  );
+});

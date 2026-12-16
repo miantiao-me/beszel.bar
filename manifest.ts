@@ -4,8 +4,8 @@ import { ICON_NAMES } from "./src/ui/icons.ts";
 const manifest: BarManifest = {
   id: "beszel",
   title: "Beszel",
-  version: "0.4.0",
-  minAppVersion: "0.4.1",
+  version: "0.4.1",
+  minAppVersion: "0.4.7",
   description: "Monitor your self-hosted Beszel servers, containers, and alerts.",
   locales: {
     "zh-Hans": {

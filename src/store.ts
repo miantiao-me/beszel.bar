@@ -1,6 +1,11 @@
 import { computed, effectScope, ref, shallowRef, watch } from "vue";
 import { originOf } from "./beszel/client.ts";
-import { buildAttention, sortSystems, summarizeFleet } from "./beszel/metrics.ts";
+import {
+  buildAttention,
+  resolveWidgetSystem,
+  sortSystems,
+  summarizeFleet,
+} from "./beszel/metrics.ts";
 import type {
   AlertRecord,
   Detail,
@@ -88,6 +93,7 @@ export function createBeszelStore(onConnectionReset: () => void) {
 
   const detailIdRef = ref<string | null>(null);
   const detailRef = shallowRef<Detail | null>(null);
+  const widgetDetailRef = shallowRef<Detail | null>(null);
   const detailLoadingRef = ref(false);
   const historyMetricRef = ref<MetricTab>("CPU");
   const historyPeriodRef = ref<PeriodKey>("1h");
@@ -259,6 +265,7 @@ export function createBeszelStore(onConnectionReset: () => void) {
     fleetHistory: fleetHistoryRef.value,
     inboxAlerts: inboxAlertsRef.value,
     inboxUnreadKeys: unreadInboxKeys.value,
+    updatedAt: updatedAtRef.value,
     stale: stale.value,
     errorKind: errorKindRef.value,
     errorMessage: friendlyError.value,
@@ -270,24 +277,32 @@ export function createBeszelStore(onConnectionReset: () => void) {
     widgetMode: widgetMode.value,
     widgetSystem: widgetSystem.value,
     selectedSystemId: detailIdRef.value,
-    detail: widgetMode.value === "system" ? detailRef.value : null,
+    detail:
+      widgetMode.value === "system"
+        ? (() => {
+            const target = resolveWidgetSystem(
+              systemsRef.value,
+              widgetSystem.value,
+              detailIdRef.value,
+            );
+            if (!target) return null;
+            if (detailRef.value?.id === target.id) return detailRef.value;
+            if (widgetDetailRef.value?.id === target.id) return widgetDetailRef.value;
+            return null;
+          })()
+        : null,
     caps: capsRef.value,
   }));
 
   // ---- Hydration & host sync -------------------------------------------
   let hydrated = false;
   let lastConnKey = "";
-  const scope = effectScope(true);
+  let scope = effectScope(true);
+  let coreWatched = false;
 
-  function hydrateOnce(): void {
-    if (hydrated) return;
-    hydrated = true;
-    const savedLayout = readStorage<string | null>(LAYOUT_KEY, null);
-    layoutOverrideRef.value =
-      savedLayout === "cards" || savedLayout === "table" ? savedLayout : null;
-    const savedReads = readStorage<unknown>(INBOX_READ_KEY, []);
-    inboxReadKeysRef.value = new Set(Array.isArray(savedReads) ? savedReads.map(String) : []);
-
+  function ensureCoreWatchers(): void {
+    if (coreWatched) return;
+    coreWatched = true;
     scope.run(() => {
       watch(
         connectionKey,
@@ -300,6 +315,7 @@ export function createBeszelStore(onConnectionReset: () => void) {
             refreshingRef.value = false;
             detailIdRef.value = null;
             detailRef.value = null;
+            widgetDetailRef.value = null;
             detailLoadingRef.value = false;
             activeViewRef.value = "systems";
             searchQueryRef.value = "";
@@ -330,8 +346,20 @@ export function createBeszelStore(onConnectionReset: () => void) {
     });
   }
 
+  function hydrateOnce(): void {
+    if (hydrated) return;
+    hydrated = true;
+    const savedLayout = readStorage<string | null>(LAYOUT_KEY, null);
+    layoutOverrideRef.value =
+      savedLayout === "cards" || savedLayout === "table" ? savedLayout : null;
+    const savedReads = readStorage<unknown>(INBOX_READ_KEY, []);
+    inboxReadKeysRef.value = new Set(Array.isArray(savedReads) ? savedReads.map(String) : []);
+    ensureCoreWatchers();
+  }
+
   // Synchronous invalidation bypasses Vue's async flushJobs queue, which moejs loop interrupts can otherwise stall.
   function watchInvalidation(onInvalidate: () => void): void {
+    ensureCoreWatchers();
     scope.run(() => {
       watch(
         [
@@ -352,6 +380,7 @@ export function createBeszelStore(onConnectionReset: () => void) {
           searchQueryRef,
           detailIdRef,
           detailRef,
+          widgetDetailRef,
           detailLoadingRef,
           historyMetricRef,
           historyPeriodRef,
@@ -365,6 +394,12 @@ export function createBeszelStore(onConnectionReset: () => void) {
         { flush: "sync" },
       );
     });
+  }
+
+  function stopScope(): void {
+    scope.stop();
+    scope = effectScope(true);
+    coreWatched = false;
   }
 
   function setError(kind: ErrorKind, detail = ""): void {
@@ -442,6 +477,7 @@ export function createBeszelStore(onConnectionReset: () => void) {
     searchQueryRef,
     detailIdRef,
     detailRef,
+    widgetDetailRef,
     detailLoadingRef,
     historyMetricRef,
     historyPeriodRef,
@@ -459,6 +495,7 @@ export function createBeszelStore(onConnectionReset: () => void) {
     refreshIntervalMs,
     threshold,
     widgetMode,
+    widgetSystem,
     notifyEnabled,
     currentLayout,
     panelState,
@@ -472,5 +509,6 @@ export function createBeszelStore(onConnectionReset: () => void) {
     syncSubscription,
     syncCapabilities,
     watchInvalidation,
+    stopScope,
   };
 }

@@ -35,6 +35,7 @@ import {
   slimBar,
   statusDot,
   toneColorHex,
+  toneTextHex,
 } from "../theme.ts";
 import { chartPanel } from "./chart.ts";
 import type { PanelActions, PanelState } from "./types.ts";
@@ -87,19 +88,21 @@ function detailSummaryCard(system: SystemRecord, detail: Detail | null, lang: La
     ]);
   }
 
-  const metricBox = (title: string, value: number | undefined, sub: string) =>
-    h(
+  const metricBox = (title: string, value: number | undefined, sub: string) => {
+    const valid = live && value !== undefined && Number.isFinite(value);
+    return h(
       "Column",
       { tw: "flex-1 min-w-0 gap-1" },
-      T(live && value !== undefined ? `${Math.round(value)}%` : "—", {
+      T(valid ? `${Math.round(value)}%` : "—", {
         tw: `text-[20px] font-bold tabular-nums leading-none ${
-          live && value !== undefined ? metricTextClass(value) : "text-textMuted"
+          valid ? metricTextClass(value) : "text-textMuted"
         }`,
       }),
       T(title, { tw: "text-[10.5px] font-medium text-textMuted" }),
-      live && value !== undefined ? slimBar(value, metricHex(value, PAL.green), 3.5) : null,
+      valid ? slimBar(value, metricHex(value, PAL.green), 3.5) : null,
       sub ? T(sub, { tw: "text-[10px] text-textMuted tabular-nums truncate" }) : null,
     );
+  };
 
   return h(
     "Column",
@@ -123,7 +126,7 @@ function detailSummaryCard(system: SystemRecord, detail: Detail | null, lang: La
               T(label, { tw: "text-[9.5px] text-textMuted" }),
               T(value, {
                 tw: `text-[11px] font-medium tabular-nums truncate ${
-                  danger ? "text-[#ef4444]" : "text-text"
+                  danger ? `text-[${toneTextHex("danger")}]` : "text-text"
                 }`,
               }),
             ),
@@ -157,7 +160,7 @@ function containersSection(containers: Container[], lang: Lang): VNode | null {
               T(container.name, { tw: "text-[11.5px] font-medium truncate" }),
               T(container.status || health.label, {
                 tw: `text-[10px] truncate ${
-                  health.bad ? `text-[${toneColorHex(health.tone)}]` : "text-textMuted"
+                  health.bad ? `text-[${toneTextHex(health.tone)}]` : "text-textMuted"
                 }`,
               }),
             ),
@@ -166,9 +169,17 @@ function containersSection(containers: Container[], lang: Lang): VNode | null {
                   tw: "text-[10.5px] text-textMuted tabular-nums shrink-0",
                 })
               : null,
-            T(`${Math.round(container.cpu ?? 0)}%`, {
-              tw: `w-[34px] text-right text-[11px] font-medium tabular-nums shrink-0 ${metricTextClass(container.cpu ?? 0)}`,
-            }),
+            T(
+              container.cpu !== undefined && Number.isFinite(container.cpu)
+                ? `${Math.round(container.cpu)}%`
+                : "—",
+              {
+                tw: `w-[34px] text-right text-[11px] font-medium tabular-nums shrink-0 ${metricTextClass(
+                  container.cpu ?? 0,
+                  container.cpu !== undefined && Number.isFinite(container.cpu),
+                )}`,
+              },
+            ),
           ),
         ];
       }),
@@ -203,7 +214,7 @@ function servicesSection(services: SystemdService[], lang: Lang): VNode | null {
             statusDot(bad ? PAL.red : PAL.green, 6),
             T(svc.name, { tw: "text-[11.5px] font-medium flex-1 min-w-0 truncate" }),
             T(String(svc.sub ?? svc.state ?? "—"), {
-              tw: `text-[10.5px] shrink-0 ${bad ? "text-[#ef4444] font-semibold" : "text-textMuted"}`,
+              tw: `text-[10.5px] shrink-0 ${bad ? `text-[${toneTextHex("danger")}] font-semibold` : "text-textMuted"}`,
             }),
           ),
         ];
@@ -241,7 +252,7 @@ function smartSection(devices: SmartDevice[], lang: Lang): VNode | null {
             dev.temp !== undefined && Number.isFinite(dev.temp)
               ? T(`${Math.round(dev.temp)}°C`, {
                   tw: `text-[10.5px] tabular-nums shrink-0 ${
-                    dev.temp >= 55 ? "text-[#eab308]" : "text-textMuted"
+                    dev.temp >= 55 ? `text-[${toneTextHex("warning")}]` : "text-textMuted"
                   }`,
                 })
               : null,
@@ -289,7 +300,7 @@ export function detailContent(
             .join(" · "),
           {
             tw: `text-[11px] truncate ${
-              system.status === "up" ? "text-textMuted" : `text-[${toneColorHex(tone)}]`
+              system.status === "up" ? "text-textMuted" : `text-[${toneTextHex(tone)}]`
             }`,
           },
         ),

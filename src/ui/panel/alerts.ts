@@ -10,6 +10,7 @@ import {
   sectionHeading,
   statusDot,
   terminalInk,
+  toneTextHex,
 } from "../theme.ts";
 import type { PanelActions, PanelState } from "./types.ts";
 
@@ -21,7 +22,8 @@ function attentionSection(items: AttentionItem[], actions: PanelActions, lang: L
       "Column",
       { tw: `${cardClass("overflow-hidden")} w-full` },
       ...items.flatMap((item, idx) => {
-        const hex = item.severity === "critical" ? PAL.red : PAL.yellow;
+        const dotHex = item.severity === "critical" ? PAL.red : PAL.yellow;
+        const textHex = toneTextHex(item.severity === "critical" ? "danger" : "warning");
         return [
           idx > 0 ? hairline() : null,
           h(
@@ -37,10 +39,10 @@ function attentionSection(items: AttentionItem[], actions: PanelActions, lang: L
               },
               tw: "flex-row items-center gap-2 px-3 py-2 w-full min-w-0 cursor-pointer hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15",
             },
-            statusDot(hex, 6),
+            statusDot(dotHex, 6),
             T(item.title, { tw: "text-[12px] font-medium flex-1 min-w-0 truncate" }),
             T(item.detail, {
-              tw: `text-[11px] font-medium tabular-nums shrink-0 text-[${hex}]`,
+              tw: `text-[11px] font-medium tabular-nums shrink-0 text-[${textHex}]`,
             }),
           ),
         ];

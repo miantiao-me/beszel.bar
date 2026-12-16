@@ -1,6 +1,6 @@
 import { orderBy } from "es-toolkit";
 import { formatRate, formatShortRate } from "../../beszel/format.ts";
-import { systemBandwidthBytes } from "../../beszel/metrics.ts";
+import { peakUsage, systemBandwidthBytes } from "../../beszel/metrics.ts";
 import { t } from "../../host/bridge.ts";
 import { ICON_NAMES } from "../icons.ts";
 import { h, Icon, T, type VNode } from "../kit.ts";
@@ -47,6 +47,7 @@ export function buildNotch(
   ctx: SurfaceContext,
   mode: "compact" | "minimal" | "expanded" | undefined,
 ): Record<string, unknown> | undefined {
+  if ($metrix.platform === "linux") return undefined;
   if (!mode && !ctx.caps.notch) return undefined;
   const { lang, systems, fleetSummary: summary, attentionItems: attn, inboxUnreadKeys } = ctx;
   const totalAttn = attn.length + inboxUnreadKeys.size;
@@ -103,7 +104,7 @@ export function buildNotch(
   const bwSpark = ctx.fleetHistory.map((p) => ({ x: p.ts, y: p.bandwidthBytes }));
   const hotNodes = orderBy(
     systems.filter((s) => s.status === "up" && s.info),
-    [(s) => Math.max(s.info!.cpu, s.info!.mp, s.info!.dp)],
+    [(s) => peakUsage(s.info)],
     ["desc"],
   ).slice(0, 3);
   const divider = () => h("Box", { tw: "w-full h-px bg-[#ffffff14] shrink-0" });
@@ -147,12 +148,12 @@ export function buildNotch(
               T(s.name, {
                 tw: "text-[11.5px] font-medium text-[#ffffff] truncate flex-1 min-w-0",
               }),
-              T(`CPU ${Math.round(info.cpu)}%`, {
+              T(Number.isFinite(info.cpu) ? `CPU ${Math.round(info.cpu)}%` : "CPU —", {
                 tw: `text-[10.5px] font-semibold tabular-nums w-[52px] text-right shrink-0 text-[${
-                  info.cpu >= 65 ? metricHex(info.cpu) : "#ffffff"
+                  Number.isFinite(info.cpu) && info.cpu >= 65 ? metricHex(info.cpu) : "#ffffff"
                 }]`,
               }),
-              T(`MEM ${Math.round(info.mp)}%`, {
+              T(Number.isFinite(info.mp) ? `MEM ${Math.round(info.mp)}%` : "MEM —", {
                 tw: "text-[10px] tabular-nums text-[#ffffff80] w-[54px] text-right shrink-0",
               }),
               T(formatShortRate(systemBandwidthBytes(info)), {
@@ -204,7 +205,11 @@ export function buildNotch(
               focusRingColor: "#bda7ff",
               disabled: ctx.refreshing,
               ...(ctx.refreshing ? {} : { onClick: ctx.onRefresh }),
-              tw: `w-6 h-6 items-center justify-center ${ctx.refreshing ? "" : "cursor-pointer hover:bg-[#ffffff18] active:bg-[#ffffff28] focus-visible:bg-[#ffffff28]"}`,
+              tw: `w-6 h-6 items-center justify-center ${
+                ctx.refreshing
+                  ? "opacity-45 cursor-default"
+                  : "cursor-pointer hover:bg-[#ffffff18] active:bg-[#ffffff28] focus-visible:bg-[#ffffff28]"
+              }`,
             },
             Icon("refresh", 13, "#ffffffa0"),
           )

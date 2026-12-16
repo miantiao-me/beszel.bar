@@ -4,9 +4,9 @@
 
 在 [Metrix.Bar](https://metrix.bar/) 的菜单栏、刘海屏与桌面小组件中，以只读方式随时掌握自建 [Beszel](https://beszel.dev) 的主机状态、容器与告警，无需额外部署任何服务。
 
-|                                                                                                                          看板                                                                                                                          |                        刘海                        |                                                                                                                         大号小组件                                                                                                                         |                                                                                                               菜单栏                                                                                                                |
-| :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/overview-zh-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/overview-zh-light.webp" /><img alt="Beszel 看板" src="docs/overview-zh-light.webp" /></picture> | <img alt="Beszel 刘海" src="docs/notch-zh.webp" /> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/widget-zh-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/widget-zh-light.webp" /><img alt="Beszel 大号桌面小组件" src="docs/widget-zh-light.webp" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/tray-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/tray-light.webp" /><img alt="Beszel 菜单栏" src="docs/tray-light.webp" /></picture> |
+|                                                                                                                          看板                                                                                                                          |                                                                                                                         大号小组件                                                                                                                         |                        刘海                        |                                                                                                               菜单栏                                                                                                                |
+| :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/overview-zh-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/overview-zh-light.webp" /><img alt="Beszel 看板" src="docs/overview-zh-light.webp" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/widget-zh-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/widget-zh-light.webp" /><img alt="Beszel 大号桌面小组件" src="docs/widget-zh-light.webp" /></picture> | <img alt="Beszel 刘海" src="docs/notch-zh.webp" /> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/tray-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/tray-light.webp" /><img alt="Beszel 菜单栏" src="docs/tray-light.webp" /></picture> |
 
 ## 可以帮你做什么
 
@@ -17,7 +17,7 @@
 
 ## 安装与连接
 
-1. 需要 **Metrix.Bar 0.4.1+**。下载 [beszel.bar](dist/beszel.bar?raw=1) 并导入 [Metrix.Bar](https://metrix.bar/)。
+1. 需要 **Metrix.Bar 0.4.7+**。下载 [beszel.bar](dist/beszel.bar?raw=1) 并导入 [Metrix.Bar](https://metrix.bar/)。
 2. 打开看板设置并填写：
    - **服务器地址**：你的 Beszel 地址（如 `https://beszel.example.com` 或内网地址 `http://10.0.0.2:8090`）。
    - **邮箱与密码**：Beszel 登录凭据（建议在 Beszel 中创建专用只读账号，凭据安全保存在系统钥匙串中）。
@@ -56,7 +56,7 @@ generic://agili-inbox.com/h/<inbox-id>/<secret>
 
 ## 权限说明
 
-- **网络权限**：仅访问你填写的 Beszel 服务器地址。
+- **网络权限**：仅访问你填写的 Beszel 服务器地址，以及用于加载锁定版本运行时依赖的 `https://esm.sh`。
 - **收件箱权限（可选，Plus）**：仅读取与管理你明确绑定到此看板的收件箱。
 - **严格只读**：不会修改 Beszel 中的任何主机、容器或告警规则。
 

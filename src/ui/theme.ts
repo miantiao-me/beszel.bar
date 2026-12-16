@@ -1,23 +1,51 @@
-import { ref } from "vue";
 import { clamp } from "es-toolkit";
+import { ref } from "vue";
 import { ICON_NAMES } from "./icons.ts";
 import { h, T, type Child, type IconName, type Tone, type VNode } from "./kit.ts";
 
-const appearance = (
-  globalThis as {
-    matchMedia?: (query: string) => {
-      matches: boolean;
-      addEventListener?: (type: "change", handler: () => void) => void;
-    };
-  }
-).matchMedia?.("(prefers-color-scheme: dark)");
+type MediaList = {
+  matches: boolean;
+  addEventListener?: (type: "change", handler: () => void) => void;
+  removeEventListener?: (type: "change", handler: () => void) => void;
+};
+
+const queryMedia = (query: string): MediaList | undefined =>
+  (globalThis as { matchMedia?: (q: string) => MediaList }).matchMedia?.(query);
+
+const appearance = queryMedia("(prefers-color-scheme: dark)");
+const rawMotion = queryMedia("(prefers-reduced-motion: reduce)");
+// Ignore shared mock objects returned for all matchMedia queries in tests.
+const motion = rawMotion && rawMotion !== appearance ? rawMotion : undefined;
+
 const dark = ref(appearance?.matches ?? false);
-appearance?.addEventListener?.("change", () => {
-  dark.value = appearance.matches;
+const reducedMotion = ref(motion?.matches ?? false);
+
+const onAppearanceChange = () => {
+  dark.value = appearance?.matches ?? false;
   $metrix.invalidate();
-});
+};
+const onMotionChange = () => {
+  reducedMotion.value = motion?.matches ?? false;
+  $metrix.invalidate();
+};
+
+let mediaBound = false;
+export function bindAppearance(): void {
+  if (mediaBound) return;
+  mediaBound = true;
+  appearance?.addEventListener?.("change", onAppearanceChange);
+  motion?.addEventListener?.("change", onMotionChange);
+}
+export function unbindAppearance(): void {
+  if (!mediaBound) return;
+  mediaBound = false;
+  appearance?.removeEventListener?.("change", onAppearanceChange);
+  motion?.removeEventListener?.("change", onMotionChange);
+}
+bindAppearance();
 
 export const darkPanel = () => dark.value;
+export const prefersReducedMotion = () => reducedMotion.value;
 export const terminalBar = "#6549a9";
 export const terminalInk = () => (darkPanel() ? "#bda7ff" : "#6344ac");
 export const terminalLabel = () => (darkPanel() ? "#63dcb3" : "#067658");
@@ -47,9 +75,9 @@ export function metricHex(value: number, normalHex: string = PAL.green): string 
 
 /** Normal readings stay primary text color; warning/danger tints align with Beszel (65% / 90%). */
 export function metricTextClass(value: number, active = true): string {
-  if (!active) return "text-textMuted";
+  if (!active || !Number.isFinite(value)) return "text-textMuted";
   if (value >= 90) return darkPanel() ? "text-[#ff7676]" : "text-[#bf2424]";
-  if (value >= 65) return darkPanel() ? "text-[#eab308]" : "text-[#966100]";
+  if (value >= 65) return darkPanel() ? "text-[#eab308]" : "text-[#9a5b00]";
   return "text-text";
 }
 
@@ -59,6 +87,16 @@ export function toneColorHex(tone: Tone): string {
   if (tone === "success") return PAL.green;
   if (tone === "accent") return PAL.indigo;
   return PAL.muted;
+}
+
+/** Accessible text color (≥4.5:1 on white in light theme, bright in dark theme). */
+export function toneTextHex(tone: Tone): string {
+  const isDark = darkPanel();
+  if (tone === "danger") return isDark ? "#ff7676" : "#bf2424";
+  if (tone === "warning") return isDark ? "#eab308" : "#9a5b00";
+  if (tone === "success") return isDark ? "#3db866" : "#15803d";
+  if (tone === "accent") return isDark ? "#bda7ff" : "#6344ac";
+  return isDark ? "#a1a1aa" : "#52525b";
 }
 
 export function statusDot(hex: string, size = 7): VNode {
@@ -123,8 +161,10 @@ export function ghostIconButton(
       label: options.tooltip,
       tooltip: options.tooltip,
       disabled: options.disabled ?? false,
-      tw: `shrink-0 focus-visible:bg-text/15 ${options.active ? "bg-surfacePressed" : ""} ${
-        options.disabled ? "" : "cursor-pointer hover:bg-text/10 active:bg-text/15"
+      tw: `shrink-0 ${options.active ? "bg-surfacePressed" : ""} ${
+        options.disabled
+          ? "opacity-45 cursor-default"
+          : "cursor-pointer hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15"
       }`,
       ...(options.disabled
         ? {}
@@ -137,7 +177,7 @@ export function ghostIconButton(
       width: iconSize,
       height: iconSize,
       textColor: options.color ?? (options.active ? "text" : "textMuted"),
-      ...(options.spinning
+      ...(options.spinning && !reducedMotion.value
         ? {
             keyframes: {
               duration: 900,
@@ -154,9 +194,19 @@ export function ghostIconButton(
   );
 }
 
+function pillTextHex(hex: string): string {
+  if (darkPanel()) return hex;
+  if (hex === PAL.yellow) return "#9a5b00";
+  if (hex === PAL.green) return "#15803d";
+  if (hex === PAL.red) return "#bf2424";
+  if (hex === PAL.indigo) return "#6344ac";
+  if (hex === PAL.muted) return "#52525b";
+  return hex;
+}
+
 export function pill(text: string, hex: string, extra = ""): VNode {
   return T(text, {
-    tw: `text-[10px] font-semibold px-1.5 py-0.5 shrink-0 text-[${hex}] bg-[${hex}1c] ${extra}`.trim(),
+    tw: `text-[10px] font-semibold px-1.5 py-0.5 shrink-0 text-[${pillTextHex(hex)}] bg-[${hex}1c] ${extra}`.trim(),
   });
 }
 

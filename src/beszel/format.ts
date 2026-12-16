@@ -102,11 +102,13 @@ export function buildSystemSummaryText(
   const hw = detail?.details;
   const load = systemLoad(info);
   const bw = systemBandwidthBytes(info);
+  const fmtPct = (v: number | undefined) =>
+    typeof v === "number" && Number.isFinite(v) ? `${Math.round(v)}%` : "—";
   return [
     `${system.name} (${statusWord(system.status, lang)})`,
     system.host || hw?.hostname || info?.h ? `Host: ${system.host || hw?.hostname || info?.h}` : "",
     info && system.status === "up"
-      ? `CPU ${Math.round(info.cpu)}% | MEM ${Math.round(info.mp)}% | DISK ${Math.round(info.dp)}%`
+      ? `CPU ${fmtPct(info.cpu)} | MEM ${fmtPct(info.mp)} | DISK ${fmtPct(info.dp)}`
       : "",
     bw !== null ? `Net: ${formatRate(bw)}` : "",
     load ? `Load: ${load.map((v) => v.toFixed(2)).join(" / ")}` : "",

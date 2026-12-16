@@ -1,4 +1,4 @@
-<bar protocol-version="0" min-app-version="0.4.1" id="beszel" title="Beszel" version="0.4.0" description="Monitor your self-hosted Beszel servers, containers, and alerts." icon="tabler:server" category="monitor" refresh="1m" material="solid" open-mode="flyout" window-style="standard" widget="true" notch="true" keep-alive="true" pause-on-battery="true" homepage="https://github.com/miantiao-me/beszel.bar" license="Apache-2.0">
+<bar protocol-version="0" min-app-version="0.4.7" id="beszel" title="Beszel" version="0.4.1" description="Monitor your self-hosted Beszel servers, containers, and alerts." icon="tabler:server" category="monitor" refresh="1m" material="solid" open-mode="flyout" window-style="standard" widget="true" notch="true" keep-alive="true" pause-on-battery="true" homepage="https://github.com/miantiao-me/beszel.bar" license="Apache-2.0">
   <locale lang="zh-Hans" title="Beszel" description="监控自建 Beszel 主机、容器与告警。" />
   <permissions>
     <network origin="{{ inputs.server }}" from-url="true" allow-http="true" />
@@ -81,9 +81,9 @@ Optional: Alert Messages (Metrix.Bar Plus)
    （如需 JSON 格式可追加 ?template=json；如已配置 SMTP 也可直接填 <inbox-id>@agili-inbox.com。）]]></locale>
   </docs>
   <script apis="app intl shell localStorage notification clipboard match-media"><![CDATA[import { computed, effectScope, h, ref, shallowRef, watch } from "https://esm.sh/vue@3.5.46?bundle&target=es2022";
-import { joinURL, parseURL, withQuery } from "https://esm.sh/ufo@1.6.4";
-import { destr } from "https://esm.sh/destr@2.0.5";
-import prettyBytes from "https://esm.sh/pretty-bytes@7.2.0";
+import { joinURL, withQuery } from "https://esm.sh/ufo@1.6.4?bundle&target=es2022";
+import { destr } from "https://esm.sh/destr@2.0.5?bundle&target=es2022";
+import prettyBytes from "https://esm.sh/pretty-bytes@7.2.0?bundle&target=es2022";
 import { clamp, delay, maxBy, orderBy } from "https://esm.sh/es-toolkit@1.53.1?bundle&target=es2022";
 // src/host/bridge.ts
 var DEFAULT_DEMAND = {
@@ -125,10 +125,12 @@ var CAP_MAP = [
 var INBOX_CAP_MAP = CAP_MAP.filter(([key]) => key.startsWith("inbox"));
 var appLanguage = ref("en");
 async function initLanguage() {
-	if (await $metrix.caniuse?.("app.locale")) {
-		const locale = await $metrix.system("app.locale");
-		appLanguage.value = /^zh(?:$|-(?:hans|cn|sg)(?:-|$))/i.test(locale) ? "zh" : "en";
-	}
+	try {
+		if (await $metrix.caniuse?.("app.locale")) {
+			const locale = await $metrix.system("app.locale");
+			if (typeof locale === "string" && locale) appLanguage.value = /^zh(?:$|[-_](?:hans|cn|sg)(?:[-_]|$))/i.test(locale) ? "zh" : "en";
+		}
+	} catch {}
 }
 function langOf(env) {
 	const language = env?.inputs.lang;
@@ -250,8 +252,32 @@ function classifyApiError(error) {
 }
 function originOf(value) {
 	const text = value.trim();
-	const url = parseURL(/^https?:\/\//i.test(text) ? text : `http://${text}`);
-	return `${url.protocol}//${url.host}`;
+	if (!text || /^(?:javascript|data|file|vbscript|blob|mailto):/i.test(text)) return "";
+	const hasProtocol = /^[a-z][a-z\d+\-.]*:\/\//i.test(text);
+	let parsed;
+	try {
+		parsed = new URL(hasProtocol ? text : `http://${text}`);
+	} catch {
+		return "";
+	}
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+	if (!parsed.hostname || parsed.username || parsed.password) return "";
+	return parsed.origin;
+}
+function awaitWithSignal(promise, signal) {
+	if (!signal) return promise;
+	if (signal.aborted) return Promise.reject(signal.reason ?? /* @__PURE__ */ new Error("Aborted"));
+	return new Promise((resolve, reject) => {
+		const onAbort = () => reject(signal.reason ?? /* @__PURE__ */ new Error("Aborted"));
+		signal.addEventListener("abort", onAbort, { once: true });
+		promise.then((value) => {
+			signal.removeEventListener("abort", onAbort);
+			resolve(value);
+		}, (error) => {
+			signal.removeEventListener("abort", onAbort);
+			reject(error);
+		});
+	});
 }
 /** Single-pass timed JSON fetch that cancels unread/error bodies immediately to free host fetch slots. */
 async function fetchJson(url, init = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
@@ -291,14 +317,19 @@ async function fetchJson(url, init = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
 function createBeszelClient(getCredentials) {
 	let auth = { status: "idle" };
 	let sessionGen = 0;
+	let sessionAbort = new AbortController();
 	function reset() {
 		sessionGen++;
 		auth = { status: "idle" };
+		sessionAbort.abort();
+		sessionAbort = new AbortController();
 	}
 	function ensureToken(signal) {
+		if (signal?.aborted) return Promise.reject(signal.reason ?? /* @__PURE__ */ new Error("Aborted"));
 		if (auth.status === "ready" && Date.now() < auth.expiresAt) return Promise.resolve(auth.token);
-		if (auth.status === "authenticating") return auth.promise;
+		if (auth.status === "authenticating") return awaitWithSignal(auth.promise, signal);
 		const gen = sessionGen;
+		const authSignal = sessionAbort.signal;
 		const { baseUrl, email, password } = getCredentials();
 		const promise = (async () => {
 			const res = await fetchJson(joinURL(baseUrl, "/api/collections/users/auth-with-password"), {
@@ -308,7 +339,7 @@ function createBeszelClient(getCredentials) {
 					identity: email,
 					password
 				}),
-				signal
+				signal: authSignal
 			});
 			if (res.status === 400 || res.status === 401) throw new ApiError("auth", "");
 			if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`);
@@ -323,29 +354,41 @@ function createBeszelClient(getCredentials) {
 			if (gen === sessionGen && auth.status === "authenticating" && auth.gen === gen) auth = { status: "idle" };
 			throw err;
 		});
+		promise.catch(() => {});
 		auth = {
 			status: "authenticating",
 			promise,
 			gen
 		};
-		return promise;
+		return awaitWithSignal(promise, signal);
 	}
 	async function get(path, query, signal) {
 		const { baseUrl } = getCredentials();
 		const url = query ? withQuery(joinURL(baseUrl, path), query) : joinURL(baseUrl, path);
-		const send = (token) => fetchJson(url, {
-			headers: { Authorization: `Bearer ${token}` },
-			signal
-		});
-		let token = await ensureToken(signal);
-		let res = await send(token);
-		if (res.status === 401) {
-			if (auth.status === "ready" && auth.token === token) auth = { status: "idle" };
-			token = await ensureToken(signal);
-			res = await send(token);
+		const sessionSignal = sessionAbort.signal;
+		const reqController = new AbortController();
+		const onAbort = () => reqController.abort(signal?.aborted ? signal.reason : sessionSignal.reason);
+		sessionSignal.addEventListener("abort", onAbort, { once: true });
+		signal?.addEventListener("abort", onAbort, { once: true });
+		if (sessionSignal.aborted || signal?.aborted) onAbort();
+		try {
+			const send = (token) => fetchJson(url, {
+				headers: { Authorization: `Bearer ${token}` },
+				signal: reqController.signal
+			});
+			let token = await ensureToken(reqController.signal);
+			let res = await send(token);
+			if (res.status === 401) {
+				if (auth.status === "ready" && auth.token === token) auth = { status: "idle" };
+				token = await ensureToken(reqController.signal);
+				res = await send(token);
+			}
+			if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`);
+			return res.data;
+		} finally {
+			sessionSignal.removeEventListener("abort", onAbort);
+			signal?.removeEventListener("abort", onAbort);
 		}
-		if (!res.ok) throw new ApiError("http", `HTTP ${res.status}`);
-		return res.data;
 	}
 	function optionalGet(path, fallback, query, signal) {
 		return get(path, query, signal).catch(() => fallback);
@@ -650,6 +693,26 @@ function isSmartBad(device) {
 	const state = (device.state || "").toUpperCase();
 	return state === "FAILED" || state === "FAILING" || state === "CRITICAL";
 }
+function peakUsage(info) {
+	if (!info) return 0;
+	let peak = 0;
+	for (const value of [
+		info.cpu,
+		info.mp,
+		info.dp
+	]) if (typeof value === "number" && Number.isFinite(value) && value > peak) peak = value;
+	return peak;
+}
+function resolveWidgetSystem(systems, widgetSystem, selectedSystemId) {
+	const query = widgetSystem.trim();
+	if (query) {
+		const byId = systems.find((s) => s.id === query);
+		if (byId) return byId;
+		const matches = systems.filter((s) => s.name.toLowerCase() === query.toLowerCase());
+		if (matches.length === 1) return matches[0];
+	}
+	return selectedSystemId && systems.find((s) => s.id === selectedSystemId) || systems[0];
+}
 function peakMetric(system, lang) {
 	const info = system.info;
 	if (!info || system.status !== "up") return null;
@@ -678,16 +741,20 @@ function summarizeFleet(systems) {
 	let pending = 0;
 	let paused = 0;
 	let cpuSum = 0;
+	let cpuCount = 0;
 	let memSum = 0;
-	let liveCount = 0;
+	let memCount = 0;
 	let totalBandwidthBytes = 0;
 	for (const s of systems) if (s.status === "up") {
 		up++;
 		if (s.info) {
-			if (Number.isFinite(s.info.cpu) && Number.isFinite(s.info.mp)) {
+			if (typeof s.info.cpu === "number" && Number.isFinite(s.info.cpu)) {
 				cpuSum += s.info.cpu;
+				cpuCount++;
+			}
+			if (typeof s.info.mp === "number" && Number.isFinite(s.info.mp)) {
 				memSum += s.info.mp;
-				liveCount++;
+				memCount++;
 			}
 			const bw = systemBandwidthBytes(s.info);
 			if (bw !== null) totalBandwidthBytes += bw;
@@ -701,8 +768,8 @@ function summarizeFleet(systems) {
 		down,
 		pending,
 		paused,
-		avgCpu: liveCount > 0 ? cpuSum / liveCount : 0,
-		avgMem: liveCount > 0 ? memSum / liveCount : 0,
+		avgCpu: cpuCount > 0 ? cpuSum / cpuCount : 0,
+		avgMem: memCount > 0 ? memSum / memCount : 0,
 		totalBandwidthBytes
 	};
 }
@@ -716,13 +783,13 @@ function sortSystems(list, sortKey, desc) {
 	if (sortKey === "severity") return orderBy(list, [
 		(s) => {
 			if (s.status === "up" && s.info) {
-				const peak = Math.max(s.info.cpu, s.info.mp, s.info.dp);
+				const peak = peakUsage(s.info);
 				if (peak >= 90) return .5;
 				if (peak >= 65) return 1.5;
 			}
 			return rank[s.status];
 		},
-		(s) => s.status === "up" && s.info ? Math.max(s.info.cpu, s.info.mp, s.info.dp) : 0,
+		(s) => s.status === "up" && s.info ? peakUsage(s.info) : 0,
 		(s) => s.name.toLowerCase()
 	], [
 		"asc",
@@ -734,9 +801,9 @@ function sortSystems(list, sortKey, desc) {
 		(s) => {
 			if (sortKey === "name") return s.name.toLowerCase();
 			if (s.status !== "up" || !s.info) return -1;
-			if (sortKey === "cpu") return s.info.cpu;
-			if (sortKey === "mem") return s.info.mp;
-			if (sortKey === "disk") return s.info.dp;
+			if (sortKey === "cpu") return Number.isFinite(s.info.cpu) ? s.info.cpu : -1;
+			if (sortKey === "mem") return Number.isFinite(s.info.mp) ? s.info.mp : -1;
+			if (sortKey === "disk") return Number.isFinite(s.info.dp) ? s.info.dp : -1;
 			return systemBandwidthBytes(s.info) ?? -1;
 		},
 		(s) => s.name.toLowerCase()
@@ -909,10 +976,11 @@ function buildSystemSummaryText(system, detail, lang) {
 	const hw = detail?.details;
 	const load = systemLoad(info);
 	const bw = systemBandwidthBytes(info);
+	const fmtPct = (v) => typeof v === "number" && Number.isFinite(v) ? `${Math.round(v)}%` : "—";
 	return [
 		`${system.name} (${statusWord(system.status, lang)})`,
 		system.host || hw?.hostname || info?.h ? `Host: ${system.host || hw?.hostname || info?.h}` : "",
-		info && system.status === "up" ? `CPU ${Math.round(info.cpu)}% | MEM ${Math.round(info.mp)}% | DISK ${Math.round(info.dp)}%` : "",
+		info && system.status === "up" ? `CPU ${fmtPct(info.cpu)} | MEM ${fmtPct(info.mp)} | DISK ${fmtPct(info.dp)}` : "",
 		bw !== null ? `Net: ${formatRate(bw)}` : "",
 		load ? `Load: ${load.map((v) => v.toFixed(2)).join(" / ")}` : "",
 		info?.u ? `Uptime: ${uptime(info.u, lang)}` : "",
@@ -970,7 +1038,7 @@ function createAlertMonitor(hooks) {
 		hooks.setNotchActivity(null);
 	}
 	function triggerActivity(reasonKey) {
-		if (!hooks.canNotchActivity()) return;
+		if ($metrix.platform === "linux" || !hooks.canNotchActivity()) return;
 		hooks.setNotchActivity({
 			id: `beszel-${++activitySeq}-${reasonKey}`,
 			expiresAt: Date.now() + NOTCH_ACTIVITY_TTL_MS
@@ -993,7 +1061,7 @@ function createAlertMonitor(hooks) {
 	function processInboxAlert(alert, notifyEnabled, lang) {
 		triggerActivity(`inbox-${alert.key}`);
 		if (!notifyEnabled) return;
-		notifyWithCooldown(`inbox-${alert.key}`, t(lang, "Beszel 告警消息", "Beszel Alert"), alert.title, `beszel-inbox-${alert.key}`);
+		notifyWithCooldown(`inbox-${alert.key}`, t(lang, "Beszel 告警消息", "Beszel Alert"), t(lang, "收到新的告警消息，点击查看", "New alert message received"), `beszel-inbox-${alert.key}`);
 	}
 	return {
 		processFleet,
@@ -1262,12 +1330,14 @@ function Icon(name, size = 14, color) {
 		...color ? { textColor: color } : {}
 	});
 }
+var pad2 = (value) => String(value).padStart(2, "0");
 function clock(ts) {
-	return new Date(ts).toLocaleTimeString("zh-CN", {
-		hour: "2-digit",
-		minute: "2-digit",
-		hour12: false
-	});
+	const d = new Date(ts);
+	return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+function clockWithSeconds(ts) {
+	const d = new Date(ts);
+	return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 function ago(ts, lang) {
 	if (!ts) return t(lang, "从未", "never");
@@ -1404,6 +1474,7 @@ function createBeszelStore(onConnectionReset) {
 	const searchQueryRef = ref("");
 	const detailIdRef = ref(null);
 	const detailRef = shallowRef(null);
+	const widgetDetailRef = shallowRef(null);
 	const detailLoadingRef = ref(false);
 	const historyMetricRef = ref("CPU");
 	const historyPeriodRef = ref("1h");
@@ -1529,6 +1600,7 @@ function createBeszelStore(onConnectionReset) {
 		fleetHistory: fleetHistoryRef.value,
 		inboxAlerts: inboxAlertsRef.value,
 		inboxUnreadKeys: unreadInboxKeys.value,
+		updatedAt: updatedAtRef.value,
 		stale: stale.value,
 		errorKind: errorKindRef.value,
 		errorMessage: friendlyError.value,
@@ -1540,19 +1612,22 @@ function createBeszelStore(onConnectionReset) {
 		widgetMode: widgetMode.value,
 		widgetSystem: widgetSystem.value,
 		selectedSystemId: detailIdRef.value,
-		detail: widgetMode.value === "system" ? detailRef.value : null,
+		detail: widgetMode.value === "system" ? (() => {
+			const target = resolveWidgetSystem(systemsRef.value, widgetSystem.value, detailIdRef.value);
+			if (!target) return null;
+			if (detailRef.value?.id === target.id) return detailRef.value;
+			if (widgetDetailRef.value?.id === target.id) return widgetDetailRef.value;
+			return null;
+		})() : null,
 		caps: capsRef.value
 	}));
 	let hydrated = false;
 	let lastConnKey = "";
-	const scope = effectScope(true);
-	function hydrateOnce() {
-		if (hydrated) return;
-		hydrated = true;
-		const savedLayout = readStorage(LAYOUT_KEY, null);
-		layoutOverrideRef.value = savedLayout === "cards" || savedLayout === "table" ? savedLayout : null;
-		const savedReads = readStorage(INBOX_READ_KEY, []);
-		inboxReadKeysRef.value = new Set(Array.isArray(savedReads) ? savedReads.map(String) : []);
+	let scope = effectScope(true);
+	let coreWatched = false;
+	function ensureCoreWatchers() {
+		if (coreWatched) return;
+		coreWatched = true;
 		scope.run(() => {
 			watch(connectionKey, (next) => {
 				if (lastConnKey && lastConnKey !== next) {
@@ -1563,6 +1638,7 @@ function createBeszelStore(onConnectionReset) {
 					refreshingRef.value = false;
 					detailIdRef.value = null;
 					detailRef.value = null;
+					widgetDetailRef.value = null;
 					detailLoadingRef.value = false;
 					activeViewRef.value = "systems";
 					searchQueryRef.value = "";
@@ -1584,7 +1660,17 @@ function createBeszelStore(onConnectionReset) {
 			}, { flush: "sync" });
 		});
 	}
+	function hydrateOnce() {
+		if (hydrated) return;
+		hydrated = true;
+		const savedLayout = readStorage(LAYOUT_KEY, null);
+		layoutOverrideRef.value = savedLayout === "cards" || savedLayout === "table" ? savedLayout : null;
+		const savedReads = readStorage(INBOX_READ_KEY, []);
+		inboxReadKeysRef.value = new Set(Array.isArray(savedReads) ? savedReads.map(String) : []);
+		ensureCoreWatchers();
+	}
 	function watchInvalidation(onInvalidate) {
+		ensureCoreWatchers();
 		scope.run(() => {
 			watch([
 				systemsRef,
@@ -1604,6 +1690,7 @@ function createBeszelStore(onConnectionReset) {
 				searchQueryRef,
 				detailIdRef,
 				detailRef,
+				widgetDetailRef,
 				detailLoadingRef,
 				historyMetricRef,
 				historyPeriodRef,
@@ -1614,6 +1701,11 @@ function createBeszelStore(onConnectionReset) {
 				refreshingRef
 			], () => onInvalidate(), { flush: "sync" });
 		});
+	}
+	function stopScope() {
+		scope.stop();
+		scope = effectScope(true);
+		coreWatched = false;
 	}
 	function setError(kind, detail = "") {
 		errorKindRef.value = kind;
@@ -1680,6 +1772,7 @@ function createBeszelStore(onConnectionReset) {
 		searchQueryRef,
 		detailIdRef,
 		detailRef,
+		widgetDetailRef,
 		detailLoadingRef,
 		historyMetricRef,
 		historyPeriodRef,
@@ -1697,6 +1790,7 @@ function createBeszelStore(onConnectionReset) {
 		refreshIntervalMs,
 		threshold,
 		widgetMode,
+		widgetSystem,
 		notifyEnabled,
 		currentLayout,
 		panelState,
@@ -1709,16 +1803,39 @@ function createBeszelStore(onConnectionReset) {
 		syncOutputs,
 		syncSubscription,
 		syncCapabilities,
-		watchInvalidation
+		watchInvalidation,
+		stopScope
 	};
 }
 // src/ui/theme.ts
-var appearance = globalThis.matchMedia?.("(prefers-color-scheme: dark)");
+var queryMedia = (query) => globalThis.matchMedia?.(query);
+var appearance = queryMedia("(prefers-color-scheme: dark)");
+var rawMotion = queryMedia("(prefers-reduced-motion: reduce)");
+var motion = rawMotion && rawMotion !== appearance ? rawMotion : void 0;
 var dark = ref(appearance?.matches ?? false);
-appearance?.addEventListener?.("change", () => {
-	dark.value = appearance.matches;
+var reducedMotion = ref(motion?.matches ?? false);
+var onAppearanceChange = () => {
+	dark.value = appearance?.matches ?? false;
 	$metrix.invalidate();
-});
+};
+var onMotionChange = () => {
+	reducedMotion.value = motion?.matches ?? false;
+	$metrix.invalidate();
+};
+var mediaBound = false;
+function bindAppearance() {
+	if (mediaBound) return;
+	mediaBound = true;
+	appearance?.addEventListener?.("change", onAppearanceChange);
+	motion?.addEventListener?.("change", onMotionChange);
+}
+function unbindAppearance() {
+	if (!mediaBound) return;
+	mediaBound = false;
+	appearance?.removeEventListener?.("change", onAppearanceChange);
+	motion?.removeEventListener?.("change", onMotionChange);
+}
+bindAppearance();
 var darkPanel = () => dark.value;
 var terminalBar = "#6549a9";
 var terminalInk = () => darkPanel() ? "#bda7ff" : "#6344ac";
@@ -1745,9 +1862,9 @@ function metricHex(value, normalHex = PAL.green) {
 }
 /** Normal readings stay primary text color; warning/danger tints align with Beszel (65% / 90%). */
 function metricTextClass(value, active = true) {
-	if (!active) return "text-textMuted";
+	if (!active || !Number.isFinite(value)) return "text-textMuted";
 	if (value >= 90) return darkPanel() ? "text-[#ff7676]" : "text-[#bf2424]";
-	if (value >= 65) return darkPanel() ? "text-[#eab308]" : "text-[#966100]";
+	if (value >= 65) return darkPanel() ? "text-[#eab308]" : "text-[#9a5b00]";
 	return "text-text";
 }
 function toneColorHex(tone) {
@@ -1756,6 +1873,15 @@ function toneColorHex(tone) {
 	if (tone === "success") return PAL.green;
 	if (tone === "accent") return PAL.indigo;
 	return PAL.muted;
+}
+/** Accessible text color (≥4.5:1 on white in light theme, bright in dark theme). */
+function toneTextHex(tone) {
+	const isDark = darkPanel();
+	if (tone === "danger") return isDark ? "#ff7676" : "#bf2424";
+	if (tone === "warning") return isDark ? "#eab308" : "#9a5b00";
+	if (tone === "success") return isDark ? "#3db866" : "#15803d";
+	if (tone === "accent") return isDark ? "#bda7ff" : "#6344ac";
+	return isDark ? "#a1a1aa" : "#52525b";
 }
 function statusDot(hex, size = 7) {
 	return h$1("Box", {
@@ -1798,14 +1924,14 @@ function ghostIconButton(name, action, options) {
 		label: options.tooltip,
 		tooltip: options.tooltip,
 		disabled: options.disabled ?? false,
-		tw: `shrink-0 focus-visible:bg-text/15 ${options.active ? "bg-surfacePressed" : ""} ${options.disabled ? "" : "cursor-pointer hover:bg-text/10 active:bg-text/15"}`,
+		tw: `shrink-0 ${options.active ? "bg-surfacePressed" : ""} ${options.disabled ? "opacity-45 cursor-default" : "cursor-pointer hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15"}`,
 		...options.disabled ? {} : typeof action === "function" ? { onClick: action } : { popoverMenuButton: action }
 	}, h$1("Icon", {
 		name: ICON_NAMES[name],
 		width: iconSize,
 		height: iconSize,
 		textColor: options.color ?? (options.active ? "text" : "textMuted"),
-		...options.spinning ? { keyframes: {
+		...options.spinning && !reducedMotion.value ? { keyframes: {
 			duration: 900,
 			repeat: -1,
 			ease: "linear",
@@ -1819,8 +1945,17 @@ function ghostIconButton(name, action, options) {
 		} } : {}
 	}));
 }
+function pillTextHex(hex) {
+	if (darkPanel()) return hex;
+	if (hex === PAL.yellow) return "#9a5b00";
+	if (hex === PAL.green) return "#15803d";
+	if (hex === PAL.red) return "#bf2424";
+	if (hex === PAL.indigo) return "#6344ac";
+	if (hex === PAL.muted) return "#52525b";
+	return hex;
+}
 function pill(text, hex, extra = "") {
-	return T(text, { tw: `text-[10px] font-semibold px-1.5 py-0.5 shrink-0 text-[${hex}] bg-[${hex}1c] ${extra}`.trim() });
+	return T(text, { tw: `text-[10px] font-semibold px-1.5 py-0.5 shrink-0 text-[${pillTextHex(hex)}] bg-[${hex}1c] ${extra}`.trim() });
 }
 function sectionHeading(title, trailing) {
 	return h$1("Row", { tw: "items-center gap-2 w-full px-0.5 pt-1" }, T(title, { tw: "text-[11px] font-semibold text-textMuted grow truncate" }), trailing ?? null);
@@ -1829,7 +1964,8 @@ function sectionHeading(title, trailing) {
 function attentionSection(items, actions, lang) {
 	if (!items.length) return [];
 	return [sectionHeading(t(lang, `当前异常 · ${items.length}`, `Active · ${items.length}`)), h$1("Column", { tw: `${cardClass("overflow-hidden")} w-full` }, ...items.flatMap((item, idx) => {
-		const hex = item.severity === "critical" ? PAL.red : PAL.yellow;
+		const dotHex = item.severity === "critical" ? PAL.red : PAL.yellow;
+		const textHex = toneTextHex(item.severity === "critical" ? "danger" : "warning");
 		return [idx > 0 ? hairline() : null, h$1("ButtonBase", {
 			key: `attn-${item.id}`,
 			label: item.title,
@@ -1840,7 +1976,7 @@ function attentionSection(items, actions, lang) {
 				actions.onOpenDetail(item.systemId);
 			},
 			tw: "flex-row items-center gap-2 px-3 py-2 w-full min-w-0 cursor-pointer hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15"
-		}, statusDot(hex, 6), T(item.title, { tw: "text-[12px] font-medium flex-1 min-w-0 truncate" }), T(item.detail, { tw: `text-[11px] font-medium tabular-nums shrink-0 text-[${hex}]` }))];
+		}, statusDot(dotHex, 6), T(item.title, { tw: "text-[12px] font-medium flex-1 min-w-0 truncate" }), T(item.detail, { tw: `text-[11px] font-medium tabular-nums shrink-0 text-[${textHex}]` }))];
 	}))];
 }
 function inboxRow(alert, state, actions) {
@@ -2103,12 +2239,15 @@ function detailSummaryCard(system, detail, lang) {
 		t(lang, `${info.sv[0]} 个，失败 ${info.sv[1]}`, `${info.sv[0]} total, ${info.sv[1]} failed`),
 		info.sv[1] > 0
 	]);
-	const metricBox = (title, value, sub) => h$1("Column", { tw: "flex-1 min-w-0 gap-1" }, T(live && value !== void 0 ? `${Math.round(value)}%` : "—", { tw: `text-[20px] font-bold tabular-nums leading-none ${live && value !== void 0 ? metricTextClass(value) : "text-textMuted"}` }), T(title, { tw: "text-[10.5px] font-medium text-textMuted" }), live && value !== void 0 ? slimBar(value, metricHex(value, PAL.green), 3.5) : null, sub ? T(sub, { tw: "text-[10px] text-textMuted tabular-nums truncate" }) : null);
+	const metricBox = (title, value, sub) => {
+		const valid = live && value !== void 0 && Number.isFinite(value);
+		return h$1("Column", { tw: "flex-1 min-w-0 gap-1" }, T(valid ? `${Math.round(value)}%` : "—", { tw: `text-[20px] font-bold tabular-nums leading-none ${valid ? metricTextClass(value) : "text-textMuted"}` }), T(title, { tw: "text-[10.5px] font-medium text-textMuted" }), valid ? slimBar(value, metricHex(value, PAL.green), 3.5) : null, sub ? T(sub, { tw: "text-[10px] text-textMuted tabular-nums truncate" }) : null);
+	};
 	return h$1("Column", { tw: `${cardClass("p-3 gap-2.5")} w-full` }, h$1("Row", { tw: "gap-3 w-full" }, metricBox("CPU", info?.cpu, ""), metricBox(t(lang, "内存", "Memory"), info?.mp, memSub), metricBox(t(lang, "磁盘", "Disk"), info?.dp, diskSub)), facts.length ? hairline() : null, facts.length ? h$1("Grid", {
 		columns: 3,
 		gap: 6,
 		tw: "w-full"
-	}, ...facts.map(([label, value, danger]) => h$1("Column", { tw: "min-w-0 gap-0.5" }, T(label, { tw: "text-[9.5px] text-textMuted" }), T(value, { tw: `text-[11px] font-medium tabular-nums truncate ${danger ? "text-[#ef4444]" : "text-text"}` })))) : null);
+	}, ...facts.map(([label, value, danger]) => h$1("Column", { tw: "min-w-0 gap-0.5" }, T(label, { tw: "text-[9.5px] text-textMuted" }), T(value, { tw: `text-[11px] font-medium tabular-nums truncate ${danger ? `text-[${toneTextHex("danger")}]` : "text-text"}` })))) : null);
 }
 function containersSection(containers, lang) {
 	if (!containers.length) return null;
@@ -2118,7 +2257,7 @@ function containersSection(containers, lang) {
 		return [idx > 0 ? hairline() : null, h$1("Row", {
 			key: `container-${container.id}`,
 			tw: "px-3 py-1.5 items-center gap-2 w-full"
-		}, statusDot(toneColorHex(health.tone), 6), h$1("Column", { tw: "flex-1 min-w-0" }, T(container.name, { tw: "text-[11.5px] font-medium truncate" }), T(container.status || health.label, { tw: `text-[10px] truncate ${health.bad ? `text-[${toneColorHex(health.tone)}]` : "text-textMuted"}` })), container.memory !== void 0 ? T(formatMemoryMb(container.memory), { tw: "text-[10.5px] text-textMuted tabular-nums shrink-0" }) : null, T(`${Math.round(container.cpu ?? 0)}%`, { tw: `w-[34px] text-right text-[11px] font-medium tabular-nums shrink-0 ${metricTextClass(container.cpu ?? 0)}` }))];
+		}, statusDot(toneColorHex(health.tone), 6), h$1("Column", { tw: "flex-1 min-w-0" }, T(container.name, { tw: "text-[11.5px] font-medium truncate" }), T(container.status || health.label, { tw: `text-[10px] truncate ${health.bad ? `text-[${toneTextHex(health.tone)}]` : "text-textMuted"}` })), container.memory !== void 0 ? T(formatMemoryMb(container.memory), { tw: "text-[10.5px] text-textMuted tabular-nums shrink-0" }) : null, T(container.cpu !== void 0 && Number.isFinite(container.cpu) ? `${Math.round(container.cpu)}%` : "—", { tw: `w-[34px] text-right text-[11px] font-medium tabular-nums shrink-0 ${metricTextClass(container.cpu ?? 0, container.cpu !== void 0 && Number.isFinite(container.cpu))}` }))];
 	})));
 }
 function servicesSection(services, lang) {
@@ -2130,7 +2269,7 @@ function servicesSection(services, lang) {
 		return [idx > 0 ? hairline() : null, h$1("Row", {
 			key: `svc-${svc.id || svc.name}`,
 			tw: "px-3 py-1.5 items-center gap-2 w-full"
-		}, statusDot(bad ? PAL.red : PAL.green, 6), T(svc.name, { tw: "text-[11.5px] font-medium flex-1 min-w-0 truncate" }), T(String(svc.sub ?? svc.state ?? "—"), { tw: `text-[10.5px] shrink-0 ${bad ? "text-[#ef4444] font-semibold" : "text-textMuted"}` }))];
+		}, statusDot(bad ? PAL.red : PAL.green, 6), T(svc.name, { tw: "text-[11.5px] font-medium flex-1 min-w-0 truncate" }), T(String(svc.sub ?? svc.state ?? "—"), { tw: `text-[10.5px] shrink-0 ${bad ? `text-[${toneTextHex("danger")}] font-semibold` : "text-textMuted"}` }))];
 	})));
 }
 function smartSection(devices, lang) {
@@ -2141,7 +2280,7 @@ function smartSection(devices, lang) {
 		return [idx > 0 ? hairline() : null, h$1("Row", {
 			key: `smart-${dev.id || dev.name}`,
 			tw: "px-3 py-1.5 items-center gap-2 w-full"
-		}, statusDot(bad ? PAL.red : passed ? PAL.green : PAL.muted, 6), h$1("Column", { tw: "flex-1 min-w-0" }, T(dev.model || dev.name, { tw: "text-[11.5px] font-medium truncate" }), dev.model ? T(dev.name, { tw: "text-[10px] text-textMuted truncate" }) : null), dev.temp !== void 0 && Number.isFinite(dev.temp) ? T(`${Math.round(dev.temp)}°C`, { tw: `text-[10.5px] tabular-nums shrink-0 ${dev.temp >= 55 ? "text-[#eab308]" : "text-textMuted"}` }) : null, pill(dev.state || "UNKNOWN", bad ? PAL.red : passed ? PAL.green : PAL.muted))];
+		}, statusDot(bad ? PAL.red : passed ? PAL.green : PAL.muted, 6), h$1("Column", { tw: "flex-1 min-w-0" }, T(dev.model || dev.name, { tw: "text-[11.5px] font-medium truncate" }), dev.model ? T(dev.name, { tw: "text-[10px] text-textMuted truncate" }) : null), dev.temp !== void 0 && Number.isFinite(dev.temp) ? T(`${Math.round(dev.temp)}°C`, { tw: `text-[10.5px] tabular-nums shrink-0 ${dev.temp >= 55 ? `text-[${toneTextHex("warning")}]` : "text-textMuted"}` }) : null, pill(dev.state || "UNKNOWN", bad ? PAL.red : passed ? PAL.green : PAL.muted))];
 	})));
 }
 /** Returns [header, scroll] directly so narrow full-screen detail avoids an extra wrapper Column. */
@@ -2153,7 +2292,7 @@ function detailContent(system, state, actions, showBack) {
 	return [h$1("Row", { tw: "items-center gap-2 w-full px-3.5 pt-3 pb-2 shrink-0" }, showBack ? ghostIconButton("back", actions.onCloseDetail, {
 		key: "detail-back",
 		tooltip: t(lang, "返回", "Back")
-	}) : null, statusDot(toneColorHex(tone), 8), h$1("Column", { tw: "flex-1 min-w-0 gap-0.5" }, T(system.name, { tw: "text-[13.5px] font-semibold truncate" }), T([system.host || detail?.details?.hostname || system.info?.h, statusWord(system.status, lang)].filter(Boolean).join(" · "), { tw: `text-[11px] truncate ${system.status === "up" ? "text-textMuted" : `text-[${toneColorHex(tone)}]`}` })), ghostIconButton(copied ? "check" : "clipboard", () => actions.onCopySummary(system), {
+	}) : null, statusDot(toneColorHex(tone), 8), h$1("Column", { tw: "flex-1 min-w-0 gap-0.5" }, T(system.name, { tw: "text-[13.5px] font-semibold truncate" }), T([system.host || detail?.details?.hostname || system.info?.h, statusWord(system.status, lang)].filter(Boolean).join(" · "), { tw: `text-[11px] truncate ${system.status === "up" ? "text-textMuted" : `text-[${toneTextHex(tone)}]`}` })), ghostIconButton(copied ? "check" : "clipboard", () => actions.onCopySummary(system), {
 		key: "detail-copy",
 		tooltip: copied ? t(lang, "已复制", "Copied") : t(lang, "复制摘要", "Copy summary"),
 		color: copied ? "text" : "textMuted"
@@ -2165,10 +2304,7 @@ function detailContent(system, state, actions, showBack) {
 // src/ui/panel/fleet.ts
 function fleetKpiStrip(state) {
 	const { lang, fleetSummary: summary } = state;
-	const tile = (label, value, ink = `text-[${terminalInk()}]`) => h$1("Column", { tw: "grow basis-0 min-w-0 gap-1 px-3 py-2.5" }, T(label, { tw: "font-mono text-[11px] text-textMuted truncate" }), T(value, {
-		tw: `font-mono text-[18px] font-bold truncate ${ink}`,
-		tooltip: value
-	}));
+	const tile = (label, value, ink = `text-[${terminalInk()}]`) => h$1("Column", { tw: "grow basis-0 min-w-0 gap-1 px-3 py-2.5" }, T(label, { tw: "font-mono text-[11px] text-textMuted truncate" }), T(value, { tw: `font-mono text-[18px] font-bold truncate ${ink}` }));
 	const rule = () => h$1("Box", {
 		width: 1,
 		fillHeight: true,
@@ -2230,7 +2366,8 @@ function searchBar(state, actions) {
 	}));
 }
 function cardMetricCell(label, value) {
-	return h$1("Column", { tw: "flex-1 min-w-0 gap-1" }, h$1("Row", { tw: "items-center gap-1" }, T(label, { tw: "text-[9.5px] font-medium text-textMuted shrink-0" }), h$1("Spacer"), T(`${Math.round(value)}%`, { tw: `text-[11px] font-semibold font-mono ${metricTextClass(value)}` })), slimBar(value, metricHex(value, PAL.green), 3.5));
+	const valid = typeof value === "number" && Number.isFinite(value);
+	return h$1("Column", { tw: "flex-1 min-w-0 gap-1" }, h$1("Row", { tw: "items-center gap-1" }, T(label, { tw: "text-[9.5px] font-medium text-textMuted shrink-0" }), h$1("Spacer"), T(valid ? `${Math.round(value)}%` : "—", { tw: `text-[11px] font-semibold font-mono ${metricTextClass(valid ? value : 0, valid)}` })), slimBar(valid ? value : 0, metricHex(valid ? value : 0, PAL.green), 3.5));
 }
 function systemCard(system, lang, actions, selected) {
 	const info = system.info;
@@ -2244,10 +2381,9 @@ function systemCard(system, lang, actions, selected) {
 		focusRingColor: terminalInk(),
 		focusRingOffset: -2,
 		label: system.name,
-		tooltip: t(lang, "查看详情", "View details"),
 		onClick: () => actions.onOpenDetail(system.id),
 		tw: `${cardClass("p-2.5 gap-2 min-w-0 flex-col items-start cursor-pointer hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15")} ${selected ? "border-[#8062c6] bg-surfaceHover" : ""}`
-	}, h$1("Row", { tw: "items-center gap-1.5 w-full min-w-0" }, statusDot(toneColorHex(tone), 7), T(system.name, { tw: "text-[12px] font-mono font-semibold truncate flex-1 min-w-0" }), hasFailedSv ? pill(`${info.sv[1]}!`, PAL.red) : null), ...live && info ? [h$1("Row", { tw: "gap-2 w-full" }, cardMetricCell("CPU", info.cpu), cardMetricCell(t(lang, "内存", "MEM"), info.mp), cardMetricCell(t(lang, "磁盘", "DSK"), info.dp)), h$1("Row", { tw: "items-center gap-1.5 w-full" }, T(bw !== null ? formatRate(bw, true) : uptime(info.u, lang), { tw: "text-[10px] text-textMuted font-mono truncate" }), info.dt !== void 0 && Number.isFinite(info.dt) ? T(`${Math.round(info.dt)}°C`, { tw: `text-[10px] font-mono shrink-0 ${info.dt >= 85 ? "text-[#ef4444]" : "text-textMuted"}` }) : null, h$1("Spacer"), T(load ? `L ${load[0].toFixed(2)}` : bw !== null ? uptime(info.u, lang) : "", { tw: "text-[10px] text-textMuted font-mono shrink-0" }))] : [h$1("Column", { tw: "items-start gap-1 py-1.5 w-full min-w-0" }, T(statusWord(system.status, lang), { tw: `text-[11.5px] font-medium text-[${toneColorHex(tone)}]` }), T(system.host || info?.h || "—", { tw: "text-[10px] text-textMuted truncate" }))]);
+	}, h$1("Row", { tw: "items-center gap-1.5 w-full min-w-0" }, statusDot(toneColorHex(tone), 7), T(system.name, { tw: "text-[12px] font-mono font-semibold truncate flex-1 min-w-0" }), hasFailedSv ? pill(`${info.sv[1]}!`, PAL.red) : null), ...live && info ? [h$1("Row", { tw: "gap-2 w-full" }, cardMetricCell("CPU", info.cpu), cardMetricCell(t(lang, "内存", "MEM"), info.mp), cardMetricCell(t(lang, "磁盘", "DSK"), info.dp)), h$1("Row", { tw: "items-center gap-1.5 w-full" }, T(bw !== null ? formatRate(bw, true) : uptime(info.u, lang), { tw: "text-[10px] text-textMuted font-mono truncate" }), info.dt !== void 0 && Number.isFinite(info.dt) ? T(`${Math.round(info.dt)}°C`, { tw: `text-[10px] font-mono shrink-0 ${info.dt >= 85 ? `text-[${toneTextHex("danger")}]` : "text-textMuted"}` }) : null, h$1("Spacer"), T(load ? `L ${load[0].toFixed(2)}` : bw !== null ? uptime(info.u, lang) : "", { tw: "text-[10px] text-textMuted font-mono shrink-0" }))] : [h$1("Column", { tw: "items-start gap-1 py-1.5 w-full min-w-0" }, T(statusWord(system.status, lang), { tw: `text-[11.5px] font-medium text-[${toneTextHex(tone)}]` }), T(system.host || info?.h || "—", { tw: "text-[10px] text-textMuted truncate" }))]);
 }
 function tableHeaderCell(label, sortKey, state, actions, widthClass, alignEnd = true) {
 	const active = state.sortKey === sortKey;
@@ -2274,13 +2410,12 @@ function systemTable(state, actions) {
 		const live = system.status === "up" && Boolean(info);
 		const tone = statusTone(system.status);
 		const bw = live ? systemBandwidthBytes(info) : null;
-		const critical = system.status === "down" || live && info && Math.max(info.cpu, info.mp, info.dp) >= 90;
+		const critical = system.status === "down" || live && Boolean(info) && peakUsage(info) >= 90;
 		return [h$1("ButtonBase", {
 			key: `system-${system.id}`,
 			focusRingColor: terminalInk(),
 			focusRingOffset: -2,
 			label: system.name,
-			tooltip: `${system.name} · ${statusWord(system.status, lang)}`,
 			onClick: () => actions.onOpenDetail(system.id),
 			tw: `flex-row items-center gap-2 px-3 h-[32px] w-full min-w-0 cursor-pointer hover:bg-text/10 active:bg-text/15 focus-visible:bg-text/15 ${selectedSystem?.id === system.id ? "bg-[#8062c628]" : critical ? "bg-[#ef444413]" : ""}`
 		}, statusDot(toneColorHex(tone), 6), T(system.name, {
@@ -2290,9 +2425,12 @@ function systemTable(state, actions) {
 			info?.cpu,
 			info?.mp,
 			info?.dp
-		].map((value) => T(live && value !== void 0 && Number.isFinite(value) ? `${Math.round(value)}%` : "—", { tw: `w-[54px] text-right font-mono text-[12px] font-medium shrink-0 truncate ${metricTextClass(value ?? 0, live)}` })), T(live ? formatRate(bw, true) : statusWord(system.status, lang), {
+		].map((value) => {
+			const valid = live && value !== void 0 && Number.isFinite(value);
+			return T(valid ? `${Math.round(value)}%` : "—", { tw: `w-[54px] text-right font-mono text-[12px] font-medium shrink-0 truncate ${metricTextClass(valid ? value : 0, valid)}` });
+		}), T(live ? formatRate(bw, true) : statusWord(system.status, lang), {
 			tw: "w-[76px] text-right font-mono text-[11px] shrink-0 truncate",
-			textColor: live ? "text" : toneColorHex(tone)
+			textColor: live ? "text" : toneTextHex(tone)
 		})), hairline()];
 	}));
 }
@@ -2371,7 +2509,7 @@ function topHeader(state, actions, alertsBadge) {
 	const { lang, currentLayout } = state;
 	const showSortMenu = currentLayout === "cards" && state.systems.length > 1;
 	const badgeText = Boolean(state.errorKind && state.systems.length > 0) ? t(lang, "更新失败", "Sync error") : state.stale ? t(lang, `过期 · ${clock(state.updatedAt)}`, `Stale · ${clock(state.updatedAt)}`) : state.isInitialLoading ? t(lang, "连接中", "Syncing") : "";
-	const stamp = state.updatedAt ? new Date(state.updatedAt).toLocaleTimeString("zh-CN", { hour12: false }) : "";
+	const stamp = state.updatedAt ? clockWithSeconds(state.updatedAt) : "";
 	const openButton = state.configured && state.serverUrl ? ghostIconButton("external", () => actions.onOpenBeszel(), {
 		key: "header-open",
 		color: alertsBadge ? terminalInk() : "#ffffff",
@@ -2429,7 +2567,7 @@ function setupOrErrorCard(state, actions, failed) {
 			focusRingColor: terminalInk(),
 			border: [1, primary ? terminalBar : "border"],
 			background: primary ? terminalBar : "background",
-			tw: `px-3 gap-1.5 ${disabled ? "" : primary ? "cursor-pointer hover:opacity-90 active:opacity-80" : "cursor-pointer hover:bg-surfaceHover active:bg-surfacePressed"}`,
+			tw: `px-3 gap-1.5 ${disabled ? "opacity-45 cursor-default" : primary ? "cursor-pointer hover:opacity-90 active:opacity-80" : "cursor-pointer hover:bg-surfaceHover active:bg-surfacePressed"}`,
 			...disabled ? {} : { onClick }
 		}, Icon(icon, 14, color), T(label, {
 			tw: "font-mono font-semibold text-[12px]",
@@ -2498,6 +2636,7 @@ function notchKpi(key, label, value, hex, spark, valueHex = "#ffffff") {
 	}) : null);
 }
 function buildNotch(ctx, mode) {
+	if ($metrix.platform === "linux") return void 0;
 	if (!mode && !ctx.caps.notch) return void 0;
 	const { lang, systems, fleetSummary: summary, attentionItems: attn, inboxUnreadKeys } = ctx;
 	const totalAttn = attn.length + inboxUnreadKeys.size;
@@ -2546,7 +2685,7 @@ function buildNotch(ctx, mode) {
 		x: p.ts,
 		y: p.bandwidthBytes
 	}));
-	const hotNodes = orderBy(systems.filter((s) => s.status === "up" && s.info), [(s) => Math.max(s.info.cpu, s.info.mp, s.info.dp)], ["desc"]).slice(0, 3);
+	const hotNodes = orderBy(systems.filter((s) => s.status === "up" && s.info), [(s) => peakUsage(s.info)], ["desc"]).slice(0, 3);
 	const divider = () => h$1("Box", { tw: "w-full h-px bg-[#ffffff14] shrink-0" });
 	const rows = attn.length ? attn.slice(0, 3).flatMap((item, idx) => [idx > 0 ? divider() : null, h$1("ButtonBase", {
 		key: `na-${item.id}`,
@@ -2564,7 +2703,7 @@ function buildNotch(ctx, mode) {
 			focusRingOffset: -2,
 			onClick: () => ctx.onOpenSystem(s.id),
 			tw: "flex-row items-center gap-2 px-2.5 py-1.5 cursor-pointer hover:bg-[#ffffff14] active:bg-[#ffffff28] focus-visible:bg-[#ffffff28] w-full"
-		}, statusDot(PAL.green, 6), T(s.name, { tw: "text-[11.5px] font-medium text-[#ffffff] truncate flex-1 min-w-0" }), T(`CPU ${Math.round(info.cpu)}%`, { tw: `text-[10.5px] font-semibold tabular-nums w-[52px] text-right shrink-0 text-[${info.cpu >= 65 ? metricHex(info.cpu) : "#ffffff"}]` }), T(`MEM ${Math.round(info.mp)}%`, { tw: "text-[10px] tabular-nums text-[#ffffff80] w-[54px] text-right shrink-0" }), T(formatShortRate(systemBandwidthBytes(info)), { tw: "text-[10px] tabular-nums text-[#ffffff70] w-[42px] text-right shrink-0" }))];
+		}, statusDot(PAL.green, 6), T(s.name, { tw: "text-[11.5px] font-medium text-[#ffffff] truncate flex-1 min-w-0" }), T(Number.isFinite(info.cpu) ? `CPU ${Math.round(info.cpu)}%` : "CPU —", { tw: `text-[10.5px] font-semibold tabular-nums w-[52px] text-right shrink-0 text-[${Number.isFinite(info.cpu) && info.cpu >= 65 ? metricHex(info.cpu) : "#ffffff"}]` }), T(Number.isFinite(info.mp) ? `MEM ${Math.round(info.mp)}%` : "MEM —", { tw: "text-[10px] tabular-nums text-[#ffffff80] w-[54px] text-right shrink-0" }), T(formatShortRate(systemBandwidthBytes(info)), { tw: "text-[10px] tabular-nums text-[#ffffff70] w-[42px] text-right shrink-0" }))];
 	}) : [h$1("Row", { tw: "px-2.5 py-2 w-full" }, T(ctx.configured ? t(lang, "暂无在线主机", "No online servers") : t(lang, "请在设置中连接 Beszel", "Connect Beszel in settings"), { tw: "text-[11px] text-[#ffffff80]" }))];
 	result.expanded = h$1("Column", {
 		width: 420,
@@ -2575,7 +2714,7 @@ function buildNotch(ctx, mode) {
 		focusRingColor: "#bda7ff",
 		disabled: ctx.refreshing,
 		...ctx.refreshing ? {} : { onClick: ctx.onRefresh },
-		tw: `w-6 h-6 items-center justify-center ${ctx.refreshing ? "" : "cursor-pointer hover:bg-[#ffffff18] active:bg-[#ffffff28] focus-visible:bg-[#ffffff28]"}`
+		tw: `w-6 h-6 items-center justify-center ${ctx.refreshing ? "opacity-45 cursor-default" : "cursor-pointer hover:bg-[#ffffff18] active:bg-[#ffffff28] focus-visible:bg-[#ffffff28]"}`
 	}, Icon("refresh", 13, "#ffffffa0")) : null), h$1("Row", { tw: "items-stretch gap-2 w-full" }, notchKpi("nk-up", t(lang, "在线", "Online"), `${summary.up}/${summary.total}`, summary.down ? PAL.red : PAL.green, [], summary.down ? PAL.red : "#ffffff"), notchKpi("nk-bw", t(lang, "实时带宽", "Bandwidth"), formatRate(summary.totalBandwidthBytes, true), PAL.emerald, bwSpark), notchKpi("nk-cpu", t(lang, "平均 CPU", "Avg CPU"), summary.up > 0 ? `${Math.round(summary.avgCpu)}%` : "—", metricHex(summary.avgCpu, PAL.indigo), cpuSpark, summary.avgCpu >= 65 ? metricHex(summary.avgCpu) : "#ffffff")), h$1("Column", { tw: "gap-1 w-full" }, h$1("Row", { tw: "items-center w-full px-0.5" }, T(attn.length ? t(lang, "当前异常", "Active Alerts") : t(lang, "负载排行", "Top Servers"), { tw: `text-[10px] font-semibold ${attn.length ? "text-[#eab308]" : "text-[#ffffff73]"}` }), h$1("Spacer"), T(totalAttn > 0 ? t(lang, `${totalAttn} 项告警`, `${totalAttn} alerts`) : t(lang, "全部正常", "All clear"), { tw: "text-[10px] tabular-nums text-[#ffffff66]" })), h$1("Column", { tw: "w-full rounded-[10px] bg-[#ffffff0a] border border-[#ffffff16] overflow-hidden" }, ...rows)));
 	return result;
 }
@@ -2596,7 +2735,7 @@ function buildTrayContent(ctx, fallbackTitle) {
 	const isCpu = trayFormat === "cpu_spark";
 	const pts = fleetHistory.slice(-24).map((sample, idx) => ({
 		x: idx,
-		y: isCpu ? Math.round(sample.avgCpu) : Math.round(sample.bandwidthBytes / 1024)
+		y: isCpu ? Math.round(Number.isFinite(sample.avgCpu) ? sample.avgCpu : 0) : Math.round(Number.isFinite(sample.bandwidthBytes) ? Math.max(0, sample.bandwidthBytes) : 0)
 	}));
 	const icon = ctx.caps.trayContentIcon ? h$1("Icon", {
 		svg: SERVER_SVG,
@@ -2710,20 +2849,21 @@ function metricBarsGrid(info, lang) {
 		gap: 10
 	}, wBar("CPU", info.cpu, PAL.indigo), wBar(t(lang, "内存", "MEM"), info.mp, PAL.emerald), wBar(t(lang, "磁盘", "DSK"), info.dp, PAL.purple));
 }
-function resolveWidgetSystem(ctx) {
-	const { systems, widgetSystem, selectedSystemId } = ctx;
-	const query = widgetSystem.trim();
-	if (query) {
-		const byId = systems.find((s) => s.id === query);
-		if (byId) return byId;
-		const matches = systems.filter((s) => s.name.toLowerCase() === query.toLowerCase());
-		if (matches.length === 1) return matches[0];
-	}
-	return selectedSystemId && systems.find((s) => s.id === selectedSystemId) || systems[0];
+function snapshotNotice(ctx) {
+	if (ctx.errorKind && ctx.errorMessage) return wText(ctx.errorMessage, {
+		fontSize: 10,
+		color: "warning"
+	});
+	if (ctx.stale && ctx.updatedAt > 0) return wText(t(ctx.lang, `数据停在 ${clock(ctx.updatedAt)}`, `As of ${clock(ctx.updatedAt)}`), {
+		fontSize: 10,
+		color: "warning"
+	});
+	return null;
 }
 function singleSystemWidget(ctx, family) {
 	const { lang } = ctx;
-	const system = resolveWidgetSystem(ctx);
+	const system = resolveWidgetSystem(ctx.systems, ctx.widgetSystem, ctx.selectedSystemId);
+	const notice = snapshotNotice(ctx);
 	const header = wHeader(system?.name || "Beszel", system ? wText(statusWord(system.status, lang), {
 		fontSize: 11,
 		fontWeight: 600,
@@ -2732,10 +2872,10 @@ function singleSystemWidget(ctx, family) {
 	if (!system) return wNote(header, t(lang, "暂无主机", "No servers yet"));
 	const info = system.info;
 	if (system.status !== "up" || !info) return wNote(header, statusWord(system.status, lang), system.host || info?.h || "");
-	if (family === "small") return h$1("Column", { gap: 6 }, header, h$1("Divider"), h$1("Spacer"), wBar("CPU", info.cpu, PAL.indigo), wBar(t(lang, "内存", "MEM"), info.mp, PAL.emerald), wBar(t(lang, "磁盘", "DSK"), info.dp, PAL.purple));
+	if (family === "small") return h$1("Column", { gap: 6 }, header, notice, h$1("Divider"), h$1("Spacer"), wBar("CPU", info.cpu, PAL.indigo), wBar(t(lang, "内存", "MEM"), info.mp, PAL.emerald), wBar(t(lang, "磁盘", "DSK"), info.dp, PAL.purple));
 	const bw = systemBandwidthBytes(info);
 	const bars = metricBarsGrid(info, lang);
-	if (family === "medium") return h$1("Column", { gap: 8 }, header, h$1("Spacer"), bars, wRow(wText(uptime(info.u, lang), {
+	if (family === "medium") return h$1("Column", { gap: 8 }, header, notice, h$1("Spacer"), bars, wRow(wText(uptime(info.u, lang), {
 		fontSize: 11,
 		color: "secondary"
 	}), wText(bw !== null ? formatRate(bw, true) : system.host || "", {
@@ -2746,7 +2886,7 @@ function singleSystemWidget(ctx, family) {
 	const pickSeries = (pick) => pts.map((p) => pick(p.stats)).filter((v) => typeof v === "number" && Number.isFinite(v)).slice(-48);
 	const cpuPts = pickSeries((s) => s.cpu);
 	const memPts = pickSeries((s) => s.mp);
-	return h$1("Column", { gap: 10 }, header, h$1("Divider"), bars, ctx.caps.widgetChart && (cpuPts.length > 1 || memPts.length > 1) ? h$1("Chart", {
+	return h$1("Column", { gap: 10 }, header, notice, h$1("Divider"), bars, ctx.caps.widgetChart && (cpuPts.length > 1 || memPts.length > 1) ? h$1("Chart", {
 		type: "line",
 		height: 86,
 		yDomain: [0, 100],
@@ -2766,33 +2906,39 @@ function singleSystemWidget(ctx, family) {
 		color: "secondary"
 	}), wText(formatRate(bw), { fontSize: 11 })) : null, h$1("Spacer"));
 }
+function unreadInboxSummary(count, lang) {
+	return t(lang, `${count} 条未读告警`, `${count} unread ${count === 1 ? "alert" : "alerts"}`);
+}
 function alertsWidget(ctx, family) {
 	const { lang, systems, attentionItems: attn, inboxUnreadKeys, inboxAlerts } = ctx;
-	const total = attn.length + inboxUnreadKeys.size;
+	const unreadInboxCount = inboxUnreadKeys.size;
+	const total = attn.length + unreadInboxCount;
+	const notice = snapshotNotice(ctx);
 	const header = wHeader("Beszel", family === "small" || !total ? null : wText(t(lang, `${total} 项告警`, `${total} alerts`), {
 		fontSize: 11,
 		fontWeight: 600,
 		color: "warning"
 	}));
-	if (total === 0) return wNote(header, t(lang, "全部正常", "All clear"), t(lang, `${systems.length} 台主机运行平稳`, `${systems.length} servers healthy`));
-	if (family === "small") return h$1("Column", { gap: 4 }, header, h$1("Spacer"), wText(String(total), {
+	if (total === 0) return wNote(header, t(lang, "全部正常", "All clear"), notice ? ctx.errorMessage || t(lang, `数据停在 ${clock(ctx.updatedAt)}`, `As of ${clock(ctx.updatedAt)}`) : t(lang, `${systems.length} 台主机运行平稳`, `${systems.length} servers healthy`));
+	if (family === "small") return h$1("Column", { gap: 4 }, header, notice, h$1("Spacer"), wText(String(total), {
 		fontSize: 30,
 		fontWeight: 700,
 		color: "error"
-	}), wText(attn[0]?.title || inboxAlerts[0]?.title || "", {
+	}), wText(attn[0]?.title || unreadInboxSummary(unreadInboxCount, lang), {
 		fontSize: 11,
 		color: "secondary",
 		maxLines: 2
 	}));
-	return h$1("Column", { gap: 8 }, header, ...[...attn.map((i) => ({
+	const hasCriticalInbox = inboxAlerts.some((a) => inboxUnreadKeys.has(a.key) && a.severity === "critical");
+	return h$1("Column", { gap: 8 }, header, notice, ...[...attn.map((i) => ({
 		title: i.title,
 		sub: i.detail,
 		critical: i.severity === "critical"
-	})), ...inboxAlerts.filter((a) => inboxUnreadKeys.has(a.key)).map((a) => ({
-		title: a.title,
-		sub: a.systemName || a.source,
-		critical: a.severity === "critical"
-	}))].slice(0, family === "medium" ? 3 : 6).flatMap((item) => [h$1("Divider"), wRow(wText(item.title, {
+	})), ...unreadInboxCount > 0 ? [{
+		title: unreadInboxSummary(unreadInboxCount, lang),
+		sub: t(lang, "收件箱", "Inbox"),
+		critical: hasCriticalInbox
+	}] : []].slice(0, family === "medium" ? 3 : 6).flatMap((item) => [h$1("Divider"), wRow(wText(item.title, {
 		fontSize: 12,
 		fontWeight: 600,
 		color: item.critical ? "error" : "warning"
@@ -2803,12 +2949,15 @@ function alertsWidget(ctx, family) {
 }
 function overviewWidget(ctx, family) {
 	const { lang, systems, fleetSummary: summary } = ctx;
+	const windows = $metrix.platform === "windows";
 	const color = wColor(ctx.verdictTone);
-	const header = wHeader("Beszel", family === "small" || !systems.length || family === "large" && color === "success" ? null : wText(ctx.verdictText, {
+	const showHeaderVerdict = family !== "small" && systems.length > 0 && !(family === "large" && color === "success");
+	const showInlineVerdict = windows && showHeaderVerdict && color !== "success";
+	const header = wHeader("Beszel", showHeaderVerdict ? wText(ctx.verdictText, {
 		fontSize: 11,
 		fontWeight: 600,
 		color
-	}));
+	}) : null);
 	if (!ctx.configured) return wNote(header, t(lang, "未连接", "Not connected"), t(lang, "在设置中填写地址与账号", "Enter server URL and account in settings"));
 	if (!systems.length) return wNote(header, ctx.verdictText);
 	const online = `${summary.up} / ${summary.total}`;
@@ -2836,7 +2985,7 @@ function overviewWidget(ctx, family) {
 		gap: 6
 	}, stat("CPU", cpu), stat(t(lang, "带宽", "NET"), bandwidth)));
 	const large = family === "large";
-	const hosts = sortSystems(systems, "severity", true).slice(0, large ? 5 : $metrix.platform === "windows" ? 3 : 4);
+	const hosts = sortSystems(systems, "severity", true).slice(0, large ? 5 : windows ? showInlineVerdict ? 2 : 3 : 4);
 	const col = (value, ink = "secondary", wide = false) => h$1("Column", {
 		width: wide ? 64 : 42,
 		alignItems: "end"
@@ -2847,7 +2996,11 @@ function overviewWidget(ctx, family) {
 	}));
 	const reading = (value) => col(value === void 0 ? "—" : pct(value), value === void 0 ? "secondary" : value >= 65 ? wColor(levelTone(value)) : "primary");
 	const spark = ctx.fleetHistory.slice(-32).map((sample) => sample.avgCpu);
-	return h$1("Column", { gap: large ? 6 : 4 }, header, h$1("Divider"), large ? h$1("Grid", {
+	return h$1("Column", { gap: large ? 6 : 4 }, header, showInlineVerdict ? wText(ctx.verdictText, {
+		fontSize: 11,
+		fontWeight: 600,
+		color
+	}) : null, h$1("Divider"), large ? h$1("Grid", {
 		columns: 3,
 		gap: 5
 	}, stat(t(lang, "在线", "ONLINE"), online, summary.down ? "error" : "primary"), stat(t(lang, "平均 CPU", "AVG CPU"), cpu, summary.avgCpu >= 65 ? wColor(levelTone(summary.avgCpu)) : "primary"), stat(t(lang, "带宽", "BANDWIDTH"), bandwidth)) : null, large && ctx.caps.widgetChart && spark.length > 1 ? h$1("Chart", {
@@ -2898,12 +3051,20 @@ function buildWidgets(ctx, knownEmpty) {
 }
 // src/index.ts
 var refreshVersion = 0;
+var widgetStatsVersion = 0;
+var widgetStatsAbort = null;
 var networkOnline = true;
 var capsProbed = false;
 var copyTimer = null;
 var reactiveWired = false;
+function cancelWidgetHistory() {
+	widgetStatsVersion++;
+	widgetStatsAbort?.abort();
+	widgetStatsAbort = null;
+}
 var store = createBeszelStore(() => {
 	refreshVersion++;
+	cancelWidgetHistory();
 	capsProbed = false;
 	client.reset();
 	detailLoader.clear();
@@ -2980,6 +3141,43 @@ function handleNotificationTag(tag) {
 		if (systemId) openFromSurface({ systemId });
 	} else if (tag.startsWith("beszel-inbox-")) openFromSurface({ view: "alerts" });
 }
+async function loadWidgetHistory(systemId) {
+	cancelWidgetHistory();
+	const controller = new AbortController();
+	widgetStatsAbort = controller;
+	const run = widgetStatsVersion;
+	const conn = store.connectionKey.value;
+	const cfg = PERIODS["1h"];
+	const baseFilter = `system="${systemId}" && created > "${new Date(Date.now() - cfg.ms).toISOString().slice(0, 19).replace("T", " ")}"`;
+	const statsQuery = {
+		perPage: cfg.perPage,
+		skipTotal: 1,
+		sort: "created",
+		fields: "created,stats",
+		filter: `${baseFilter} && type="${cfg.type}"`
+	};
+	try {
+		let items = (await client.get("/api/collections/system_stats/records", statsQuery, controller.signal)).items ?? [];
+		if (items.length === 0 && run === widgetStatsVersion && conn === store.connectionKey.value) items = (await client.get("/api/collections/system_stats/records", {
+			...statsQuery,
+			filter: baseFilter
+		}, controller.signal)).items ?? [];
+		if (run !== widgetStatsVersion || conn !== store.connectionKey.value) return;
+		store.widgetDetailRef.value = {
+			id: systemId,
+			period: "1h",
+			points: items,
+			details: null,
+			containers: [],
+			services: [],
+			smartDevices: [],
+			error: "",
+			loadedAt: Date.now()
+		};
+	} catch {} finally {
+		if (widgetStatsAbort === controller) widgetStatsAbort = null;
+	}
+}
 async function refresh() {
 	if (store.refreshingRef.value) return;
 	const run = ++refreshVersion;
@@ -3017,7 +3215,10 @@ async function refresh() {
 		alertMonitor.processFleet(nextSystems, store.threshold.value, store.notifyEnabled.value, store.lang.value);
 		const demand = store.syncOutputs();
 		const activeDetailId = store.detailIdRef.value;
-		if (activeDetailId && (!demand.known || demand.panel || store.widgetMode.value === "system" && demand.widget.families.length > 0) && activeDetailId) detailLoader.load(activeDetailId, store.historyPeriodRef.value, { silent: true });
+		const panelNeedsDetail = Boolean(activeDetailId && (!demand.known || demand.panel));
+		const widgetTarget = store.widgetMode.value === "system" && (!demand.known || demand.widget.families.length > 0) ? resolveWidgetSystem(nextSystems, store.widgetSystem.value, activeDetailId) : void 0;
+		if (activeDetailId && (panelNeedsDetail || widgetTarget?.id === activeDetailId)) detailLoader.load(activeDetailId, store.historyPeriodRef.value, { silent: true });
+		if (widgetTarget && widgetTarget.status === "up" && widgetTarget.id !== activeDetailId) loadWidgetHistory(widgetTarget.id);
 		if ($metrix.inbox && inbox.isStale(6e4)) inbox.refresh();
 	} catch (error) {
 		if (run !== refreshVersion || conn !== store.connectionKey.value) return;
@@ -3125,16 +3326,35 @@ function render(env) {
 	if (!demand.known || demand.tray) view.tray = trayView.value;
 	const widgets = widgetViews.value;
 	if (widgets) view.widget = widgets;
-	if (demand.notch) {
+	if ($metrix.platform !== "linux" && demand.notch) {
 		const notch = notchView.value;
 		if (notch) view.notch = notch;
 	}
 	return view;
 }
 async function event(name, payload) {
-	if (name === "lifecycle" && payload?.type === "start") await initLanguage();
+	if (name === "lifecycle" && payload?.type === "stop") {
+		if (copyTimer) {
+			clearTimeout(copyTimer);
+			copyTimer = null;
+		}
+		refreshVersion++;
+		cancelWidgetHistory();
+		client.reset();
+		detailLoader.cancel();
+		inbox.reset();
+		unbindAppearance();
+		store.stopScope();
+		reactiveWired = false;
+		return;
+	}
+	if (name === "lifecycle" && payload?.type === "start") {
+		bindAppearance();
+		await initLanguage();
+	}
 	connectReactiveOutputs();
 	if (name === "lifecycle" && payload?.type === "expand") {
+		await initLanguage();
 		if (Date.now() - store.updatedAtRef.value > Math.max(2e4, store.refreshIntervalMs.value)) refresh();
 		return;
 	}

@@ -4,9 +4,9 @@ English | [简体中文](README.zh-CN.md)
 
 Keep an eye on your self-hosted [Beszel](https://beszel.dev) servers from the menu bar, screen notch, and desktop widgets in [Metrix.Bar](https://metrix.bar/) — read-only, with no extra agents or services to run.
 
-|                                                                                                                     Panel                                                                                                                      |                      Notch                       |                                                                                                                     Widget (Large)                                                                                                                      |                                                                                                                  Menu Bar                                                                                                                  |
-| :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/overview-light.webp" /><img alt="Beszel panel" src="docs/overview-light.webp" /></picture> | <img alt="Beszel notch" src="docs/notch.webp" /> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/widget-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/widget-light.webp" /><img alt="Beszel large desktop widget" src="docs/widget-light.webp" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/tray-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/tray-light.webp" /><img alt="Beszel rich menu bar" src="docs/tray-light.webp" /></picture> |
+|                                                                                                                     Panel                                                                                                                      |                                                                                                                     Widget (Large)                                                                                                                      |                      Notch                       |                                                                                                                  Menu Bar                                                                                                                  |
+| :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/overview-light.webp" /><img alt="Beszel panel" src="docs/overview-light.webp" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/widget-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/widget-light.webp" /><img alt="Beszel large desktop widget" src="docs/widget-light.webp" /></picture> | <img alt="Beszel notch" src="docs/notch.webp" /> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/tray-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/tray-light.webp" /><img alt="Beszel rich menu bar" src="docs/tray-light.webp" /></picture> |
 
 ## What You Can Do
 
@@ -17,7 +17,7 @@ Keep an eye on your self-hosted [Beszel](https://beszel.dev) servers from the me
 
 ## Install & Connect
 
-1. Requires **Metrix.Bar 0.4.1+**. Download [beszel.bar](dist/beszel.bar?raw=1) and import it into [Metrix.Bar](https://metrix.bar/).
+1. Requires **Metrix.Bar 0.4.7+**. Download [beszel.bar](dist/beszel.bar?raw=1) and import it into [Metrix.Bar](https://metrix.bar/).
 2. Open the dashboard settings and enter:
    - **Server URL**: Your Beszel address (for example `https://beszel.example.com` or a LAN address like `http://10.0.0.2:8090`).
    - **Email & Password**: Your Beszel account credentials (creating a dedicated read-only user in Beszel is recommended; credentials are stored in your OS Keychain).
@@ -56,7 +56,7 @@ generic://agili-inbox.com/h/<inbox-id>/<secret>
 
 ## Permissions
 
-- **Network**: Only connects to the Beszel server URL you configure.
+- **Network**: Connects only to the Beszel server URL you configure, plus `https://esm.sh` to load version-pinned runtime libraries.
 - **Inbox (Optional, Plus)**: Only accesses inboxes you explicitly bind to this dashboard.
 - **Read-only**: Never modifies Beszel servers, containers, or alert rules.
 

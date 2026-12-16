@@ -85,7 +85,7 @@ export function createAlertMonitor(hooks: AlertMonitorHooks) {
   }
 
   function triggerActivity(reasonKey: string): void {
-    if (!hooks.canNotchActivity()) return;
+    if ($metrix.platform === "linux" || !hooks.canNotchActivity()) return;
     hooks.setNotchActivity({
       id: `beszel-${++activitySeq}-${reasonKey}`,
       expiresAt: Date.now() + NOTCH_ACTIVITY_TTL_MS,
@@ -130,7 +130,7 @@ export function createAlertMonitor(hooks: AlertMonitorHooks) {
     notifyWithCooldown(
       `inbox-${alert.key}`,
       t(lang, "Beszel 告警消息", "Beszel Alert"),
-      alert.title,
+      t(lang, "收到新的告警消息，点击查看", "New alert message received"),
       `beszel-inbox-${alert.key}`,
     );
   }

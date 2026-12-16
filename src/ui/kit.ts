@@ -38,12 +38,16 @@ export function Icon(name: IconName, size = 14, color?: string): VNode {
   });
 }
 
+const pad2 = (value: number) => String(value).padStart(2, "0");
+
 export function clock(ts: number): string {
-  return new Date(ts).toLocaleTimeString("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  const d = new Date(ts);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+export function clockWithSeconds(ts: number): string {
+  const d = new Date(ts);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
 export function ago(ts: number, lang: Lang): string {

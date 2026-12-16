@@ -119,6 +119,30 @@ export function isSmartBad(device: SmartDevice): boolean {
   return state === "FAILED" || state === "FAILING" || state === "CRITICAL";
 }
 
+export function peakUsage(info: SystemInfo | undefined): number {
+  if (!info) return 0;
+  let peak = 0;
+  for (const value of [info.cpu, info.mp, info.dp]) {
+    if (typeof value === "number" && Number.isFinite(value) && value > peak) peak = value;
+  }
+  return peak;
+}
+
+export function resolveWidgetSystem(
+  systems: SystemRecord[],
+  widgetSystem: string,
+  selectedSystemId: string | null,
+): SystemRecord | undefined {
+  const query = widgetSystem.trim();
+  if (query) {
+    const byId = systems.find((s) => s.id === query);
+    if (byId) return byId;
+    const matches = systems.filter((s) => s.name.toLowerCase() === query.toLowerCase());
+    if (matches.length === 1) return matches[0];
+  }
+  return (selectedSystemId && systems.find((s) => s.id === selectedSystemId)) || systems[0];
+}
+
 export function peakMetric(
   system: SystemRecord,
   lang: Lang,
@@ -139,18 +163,22 @@ export function summarizeFleet(systems: SystemRecord[]): FleetSummary {
   let pending = 0;
   let paused = 0;
   let cpuSum = 0;
+  let cpuCount = 0;
   let memSum = 0;
-  let liveCount = 0;
+  let memCount = 0;
   let totalBandwidthBytes = 0;
 
   for (const s of systems) {
     if (s.status === "up") {
       up++;
       if (s.info) {
-        if (Number.isFinite(s.info.cpu) && Number.isFinite(s.info.mp)) {
+        if (typeof s.info.cpu === "number" && Number.isFinite(s.info.cpu)) {
           cpuSum += s.info.cpu;
+          cpuCount++;
+        }
+        if (typeof s.info.mp === "number" && Number.isFinite(s.info.mp)) {
           memSum += s.info.mp;
-          liveCount++;
+          memCount++;
         }
         const bw = systemBandwidthBytes(s.info);
         if (bw !== null) totalBandwidthBytes += bw;
@@ -166,8 +194,8 @@ export function summarizeFleet(systems: SystemRecord[]): FleetSummary {
     down,
     pending,
     paused,
-    avgCpu: liveCount > 0 ? cpuSum / liveCount : 0,
-    avgMem: liveCount > 0 ? memSum / liveCount : 0,
+    avgCpu: cpuCount > 0 ? cpuSum / cpuCount : 0,
+    avgMem: memCount > 0 ? memSum / memCount : 0,
     totalBandwidthBytes,
   };
 }
@@ -180,13 +208,13 @@ export function sortSystems(list: SystemRecord[], sortKey: SortKey, desc: boolea
       [
         (s) => {
           if (s.status === "up" && s.info) {
-            const peak = Math.max(s.info.cpu, s.info.mp, s.info.dp);
+            const peak = peakUsage(s.info);
             if (peak >= 90) return 0.5;
             if (peak >= 65) return 1.5;
           }
           return rank[s.status];
         },
-        (s) => (s.status === "up" && s.info ? Math.max(s.info.cpu, s.info.mp, s.info.dp) : 0),
+        (s) => (s.status === "up" && s.info ? peakUsage(s.info) : 0),
         (s) => s.name.toLowerCase(),
       ],
       ["asc", "desc", "asc"],
@@ -199,9 +227,9 @@ export function sortSystems(list: SystemRecord[], sortKey: SortKey, desc: boolea
       (s) => {
         if (sortKey === "name") return s.name.toLowerCase();
         if (s.status !== "up" || !s.info) return -1;
-        if (sortKey === "cpu") return s.info.cpu;
-        if (sortKey === "mem") return s.info.mp;
-        if (sortKey === "disk") return s.info.dp;
+        if (sortKey === "cpu") return Number.isFinite(s.info.cpu) ? s.info.cpu : -1;
+        if (sortKey === "mem") return Number.isFinite(s.info.mp) ? s.info.mp : -1;
+        if (sortKey === "disk") return Number.isFinite(s.info.dp) ? s.info.dp : -1;
         return systemBandwidthBytes(s.info) ?? -1;
       },
       (s) => s.name.toLowerCase(),

@@ -62,7 +62,13 @@ function setupOrErrorCard(state: PanelState, actions: PanelActions, failed: bool
         focusRingColor: terminalInk(),
         border: [1, primary ? terminalBar : "border"],
         background: primary ? terminalBar : "background",
-        tw: `px-3 gap-1.5 ${disabled ? "" : primary ? "cursor-pointer hover:opacity-90 active:opacity-80" : "cursor-pointer hover:bg-surfaceHover active:bg-surfacePressed"}`,
+        tw: `px-3 gap-1.5 ${
+          disabled
+            ? "opacity-45 cursor-default"
+            : primary
+              ? "cursor-pointer hover:opacity-90 active:opacity-80"
+              : "cursor-pointer hover:bg-surfaceHover active:bg-surfacePressed"
+        }`,
         ...(disabled ? {} : { onClick }),
       },
       Icon(icon, 14, color),

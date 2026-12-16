@@ -75,9 +75,15 @@ const INBOX_CAP_MAP = CAP_MAP.filter(([key]) => key.startsWith("inbox"));
 const appLanguage = ref<Lang>("en");
 
 export async function initLanguage(): Promise<void> {
-  if (await $metrix.caniuse?.("app.locale")) {
-    const locale = await $metrix.system("app.locale");
-    appLanguage.value = /^zh(?:$|-(?:hans|cn|sg)(?:-|$))/i.test(locale) ? "zh" : "en";
+  try {
+    if (await $metrix.caniuse?.("app.locale")) {
+      const locale = await $metrix.system("app.locale");
+      if (typeof locale === "string" && locale) {
+        appLanguage.value = /^zh(?:$|[-_](?:hans|cn|sg)(?:[-_]|$))/i.test(locale) ? "zh" : "en";
+      }
+    }
+  } catch {
+    // Keep existing language when host locale lookup is unavailable or fails.
   }
 }
 
